@@ -1,0 +1,53 @@
+name: Repository validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pom-structure:
+    name: Validate Maven descriptor structure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate POM XML and declared reactor modules
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+          poms = sorted(Path(".").rglob("pom.xml"))
+          if not poms:
+              raise SystemExit("No Maven POM files found")
+
+          errors = []
+          for pom in poms:
+              try:
+                  root = ET.parse(pom).getroot()
+              except ET.ParseError as exc:
+                  errors.append(f"{pom}: invalid XML: {exc}")
+                  continue
+
+              if pom == Path("pom.xml"):
+                  for module in root.findall("./m:modules/m:module", ns):
+                      value = (module.text or "").strip()
+                      target = (pom.parent / value).resolve()
+                      if not target.is_relative_to(Path.cwd().resolve()):
+                          errors.append(f"{pom}: module escapes repository: {value}")
+                      elif not (target / "pom.xml").is_file():
+                          errors.append(f"{pom}: declared module has no pom.xml: {value}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              raise SystemExit(1)
+
+          print(f"Validated XML for {len(poms)} POM files and root reactor paths.")
+          PY

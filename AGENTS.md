@@ -1,0 +1,57 @@
+# Repository instructions
+
+## Scope
+- This repository owns workforce, talent, leave and attendee bounded-context
+  behavior only.
+- Keep the framework reusable. Do not introduce product-specific assumptions
+  for a single ERP, HRIS vendor, customer or deployment topology.
+- Do not move canonical Identity, Party, Organization, Scheduling, Finance,
+  Security, Tenancy or Document ownership into Workforce.
+
+## Dependency direction
+- Domain modules contain business rules and value types; no HTTP, SQL, framework
+  runtime or vendor SDK dependencies.
+- Application modules orchestrate use cases and depend on domain plus ports.
+- SPI modules define outbound contracts; adapters implement them.
+- Persistence modules own database mappings and migrations.
+- Cross-capability dependencies must target published public artifacts and
+  contracts, never source paths or implementation internals.
+- Avoid cyclic Maven dependencies. Prefer stable IDs, reference types, and
+  versioned integration events across bounded contexts.
+
+## Multi-tenancy and security
+- Derive tenant scope from trusted Tenancy context, never from an untrusted
+  request field alone.
+- Include tenant scope in all tenant-owned reads and writes, uniqueness
+  constraints, background jobs, outbox records and idempotency keys.
+- Authorize every state-changing use case through Security/application ports.
+- Prevent cross-tenant lookups, including by globally unique IDs.
+- Never log credentials, tokens, payroll bank details or sensitive employee
+  personal data.
+
+## Workforce data integrity
+- Model employment and assignment history explicitly; do not overwrite
+  historical facts when a new effective-dated record is required.
+- Use explicit effective dates and timezone-aware instants for lifecycle and
+  attendance events.
+- Make retries safe. State-changing commands and event consumers should have
+  stable idempotency semantics.
+- Payroll is a calculation and orchestration capability here; Finance remains
+  the owner of payment execution and ledger postings.
+- Keep sensitive HR attributes behind purpose-specific authorization and
+  minimize them in read models and event payloads.
+
+## Verification
+- Add unit tests for domain invariants and application orchestration.
+- Add adapter integration tests for database constraints and transaction
+  boundaries.
+- Add architecture tests for forbidden dependency directions where feasible.
+- Run the narrowest relevant tests, then the complete reactor build once shared
+  parent/BOM/Foundation artifacts are available.
+- Report unavailable dependencies and unexecuted checks explicitly; never
+  represent XML validation as a successful Maven build.
+
+## Changes
+- Prefer one coherent PR per milestone rather than many tiny PRs.
+- Update `DOMAIN-CAPABILITY-MATRIX.md` when ownership or public dependencies
+  change.
