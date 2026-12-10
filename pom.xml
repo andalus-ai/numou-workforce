@@ -5,25 +5,41 @@
              https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- Shared, repository-neutral parent published by the Numou Core build. -->
     <parent>
         <groupId>tech.kayys.numou</groupId>
-        <artifactId>numou-framework</artifactId>
+        <artifactId>numou-parent</artifactId>
         <version>0.1.0-SNAPSHOT</version>
-        <relativePath>../core/framework/pom.xml</relativePath>
+        <relativePath/>
     </parent>
 
     <artifactId>numou-workforce</artifactId>
     <packaging>pom</packaging>
     <name>Numou Workforce</name>
-    <description>Workforce capability following domain, application, SPI and adapter boundaries.</description>
+    <description>Composable Workforce, Talent, Leave and Attendee capabilities.</description>
 
     <modules>
+        <module>bom</module>
         <module>workforce-domain</module>
         <module>workforce-spi</module>
         <module>workforce-application</module>
         <module>workforce-adapter</module>
         <module>workforce-persistence-jdbc</module>
         <module>hris</module>
+        <module>attendee</module>
+        <module>leave</module>
+        <module>talent</module>
     </modules>
 
+    <!-- numou-parent is published to the Core GitHub Packages repository.
+         The same repository hosts the Foundation artifacts consumed below. -->
+    <repositories>
+        <repository>
+            <id>github-numou</id>
+            <name>Numou Core Packages</name>
+            <url>https://maven.pkg.github.com/andalus-ai/numu</url>
+            <releases><enabled>true</enabled></releases>
+            <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+    </repositories>
 </project>
