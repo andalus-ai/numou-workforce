@@ -42,4 +42,13 @@
             <snapshots><enabled>true</enabled></snapshots>
         </repository>
     </repositories>
+
+    <!-- Override the shared parent's deployment target: Workforce owns its packages. -->
+    <distributionManagement>
+        <repository>
+            <id>github-workforce</id>
+            <name>Numou Workforce Packages</name>
+            <url>https://maven.pkg.github.com/andalus-ai/numou-workforce</url>
+        </repository>
+    </distributionManagement>
 </project>
