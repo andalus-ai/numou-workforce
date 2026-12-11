@@ -67,6 +67,48 @@ class CompensationTermsTest {
     }
 
     @Test
+    void addComponent_rejectsDuplicateComponentInsteadOfOverwritingHistory() {
+        CompensationTerms terms = CompensationTerms.create(
+                CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+        PayComponentId id = PayComponentId.generate();
+        CompensationComponent component = new CompensationComponent(
+                id, Money.of(BigDecimal.valueOf(500_000), IDR), CompensationComponentType.EARNING);
+        terms.addComponent(component);
+
+        assertThatThrownBy(() -> terms.addComponent(new CompensationComponent(
+                id, Money.of(BigDecimal.valueOf(750_000), IDR), CompensationComponentType.EARNING)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(terms.components()).containsExactly(component);
+    }
+
+    @Test
+    void addComponent_rejectsCurrencyDifferentFromBasePay() {
+        CompensationTerms terms = CompensationTerms.create(
+                CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+
+        assertThatThrownBy(() -> terms.addComponent(new CompensationComponent(
+                PayComponentId.generate(),
+                Money.of(BigDecimal.valueOf(100), Currency.of("USD")),
+                CompensationComponentType.EARNING)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(terms.components()).isEmpty();
+    }
+
+    @Test
+    void components_returnsImmutableSnapshot() {
+        CompensationTerms terms = CompensationTerms.create(
+                CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+        terms.addComponent(new CompensationComponent(
+                PayComponentId.generate(),
+                Money.of(BigDecimal.valueOf(500_000), IDR),
+                CompensationComponentType.EARNING));
+
+        assertThatThrownBy(() -> terms.components().clear())
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(terms.components()).hasSize(1);
+    }
+
+    @Test
     void end_validEndDate_endsTermsAndRaisesEvent() {
         CompensationTerms terms = CompensationTerms.create(
                 CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
@@ -82,24 +124,40 @@ class CompensationTermsTest {
     }
 
     @Test
-    void end_endDateBeforeEffectiveFrom_throwsException() {
+    void end_endDateBeforeEffectiveFrom_throwsExceptionWithoutMutation() {
         CompensationTerms terms = CompensationTerms.create(
                 CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+        terms.pullDomainEvents();
 
         assertThatThrownBy(() -> terms.end(LocalDate.of(2025, 12, 31)))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThat(terms.status()).isEqualTo(CompensationTermsStatus.ACTIVE);
+        assertThat(terms.effectiveTo()).isNull();
+        assertThat(terms.pullDomainEvents()).isEmpty();
     }
 
     @Test
-    void isEffectiveOn_checksCorrectRange() {
+    void end_rejectsDuplicateEndWithoutEmittingAnotherEvent() {
         CompensationTerms terms = CompensationTerms.create(
                 CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+        terms.end(LocalDate.of(2026, 6, 30));
+        terms.pullDomainEvents();
+
+        assertThatThrownBy(() -> terms.end(LocalDate.of(2026, 7, 31)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(terms.effectiveTo()).isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(terms.pullDomainEvents()).isEmpty();
+    }
+
+    @Test
+    void isEffectiveOn_preservesHistoricalEffectiveDateAfterTermsEnd() {
+        CompensationTerms terms = CompensationTerms.create(
+                CompensationTermsId.generate(), EMPLOYMENT, BASE_PAY, PayFrequency.MONTHLY, START);
+        terms.end(LocalDate.of(2026, 6, 30));
 
         assertThat(terms.isEffectiveOn(LocalDate.of(2025, 12, 31))).isFalse();
         assertThat(terms.isEffectiveOn(START)).isTrue();
-        assertThat(terms.isEffectiveOn(LocalDate.of(2026, 6, 1))).isTrue();
-
-        terms.end(LocalDate.of(2026, 6, 30));
-        assertThat(terms.isEffectiveOn(LocalDate.of(2026, 6, 30))).isFalse(); // Status is ENDED
+        assertThat(terms.isEffectiveOn(LocalDate.of(2026, 6, 30))).isTrue();
+        assertThat(terms.isEffectiveOn(LocalDate.of(2026, 7, 1))).isFalse();
     }
 }
