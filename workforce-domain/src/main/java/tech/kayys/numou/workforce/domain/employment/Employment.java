@@ -17,6 +17,8 @@ import java.util.Objects;
  */
 public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
+    private static final int MAX_LIFECYCLE_REASON_LENGTH = 500;
+
     private final WorkerId workerId;
     private final OrganizationRef organization;
     private PositionRef position;
@@ -63,10 +65,11 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             throw new IllegalStateException("Only active employment can be suspended");
         }
 
+        String validatedReason = requireReason(reason, "Suspension reason");
         this.status = EmploymentStatus.SUSPENDED;
         this.updatedAt = Instant.now();
         incrementVersion();
-        raise(new EmploymentSuspended(id, workerId, reason));
+        raise(new EmploymentSuspended(id, workerId, validatedReason));
     }
 
     public void resume() {
@@ -82,7 +85,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
     public void terminate(LocalDate effectiveDate, String reason) {
         Objects.requireNonNull(effectiveDate, "Termination effective date must not be null");
-        Objects.requireNonNull(reason, "Termination reason must not be null");
+        String validatedReason = requireReason(reason, "Termination reason");
 
         if (status == EmploymentStatus.TERMINATED) {
             throw new IllegalStateException("Employment is already terminated");
@@ -94,19 +97,36 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
         this.status = EmploymentStatus.TERMINATED;
         this.endDate = effectiveDate;
-        this.terminationReason = reason;
+        this.terminationReason = validatedReason;
         this.updatedAt = Instant.now();
         incrementVersion();
-        raise(new EmploymentTerminated(id, workerId, effectiveDate, reason));
+        raise(new EmploymentTerminated(id, workerId, effectiveDate, validatedReason));
     }
 
     public void changePosition(PositionRef newPosition) {
         if (status == EmploymentStatus.TERMINATED) {
             throw new IllegalStateException("Cannot change position of terminated employment");
         }
+        if (Objects.equals(position, newPosition)) {
+            return;
+        }
         this.position = newPosition;
         this.updatedAt = Instant.now();
         incrementVersion();
+    }
+
+    private static String requireReason(String reason, String fieldName) {
+        Objects.requireNonNull(reason, fieldName + " must not be null");
+        String normalized = reason.trim();
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException(fieldName + " must not be blank");
+        }
+        if (normalized.length() > MAX_LIFECYCLE_REASON_LENGTH) {
+            throw new IllegalArgumentException(
+                    fieldName + " must not exceed " + MAX_LIFECYCLE_REASON_LENGTH + " characters"
+            );
+        }
+        return normalized;
     }
 
     public WorkerId workerId() {

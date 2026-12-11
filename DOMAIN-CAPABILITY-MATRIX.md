@@ -46,6 +46,23 @@ platform capabilities that Workforce consumes.
 7. PII and payroll data require least-privilege access, data minimization,
    retention rules and redacted observability.
 
+## M2 — Employment lifecycle integrity
+
+The employment aggregate enforces lifecycle input integrity at the domain
+boundary:
+
+- Suspension and termination reasons are required, trimmed, and limited to
+  500 characters so events and audit records cannot carry blank or unbounded
+  free-form values.
+- Invalid lifecycle commands fail before status, version, timestamps, or
+  domain events are mutated.
+- Termination remains terminal; duplicate termination and position changes
+  after termination are rejected.
+- No-op position updates do not advance the aggregate version.
+
+These checks are domain invariants, not HTTP validation. Adapters and command
+handlers must preserve the same semantics.
+
 ## Repository module inventory (current main branch)
 
 | Module/path | Intended role | Current note |
