@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentStarted;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentSuspended;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentTerminated;
+import tech.kayys.numou.workforce.domain.employment.event.PositionAssigned;
 import tech.kayys.numou.workforce.domain.worker.WorkerId;
 
 import java.time.LocalDate;
@@ -129,6 +130,82 @@ class EmploymentTest {
 
         assertThat(employment.position()).isEqualTo(position);
         assertThat(employment.getVersion()).isZero();
+    }
+
+
+    @Test
+    void shouldPreserveEffectiveDatedPositionHistoryAndEmitEvent() {
+        var originalPosition = PositionRef.of(UUID.randomUUID());
+        var nextPosition = PositionRef.of(UUID.randomUUID());
+        var employment = Employment.start(
+                EmploymentId.generate(),
+                WorkerId.generate(),
+                OrganizationRef.of(UUID.randomUUID()),
+                originalPosition,
+                EmploymentType.PERMANENT,
+                LocalDate.of(2026, 1, 1)
+        );
+        employment.pullDomainEvents();
+
+        employment.changePosition(nextPosition, LocalDate.of(2026, 6, 1));
+
+        assertThat(employment.position()).isEqualTo(nextPosition);
+        assertThat(employment.positionAssignments()).containsExactly(
+                new PositionAssignment(originalPosition, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 5, 31)),
+                new PositionAssignment(nextPosition, LocalDate.of(2026, 6, 1), null)
+        );
+        assertThat(employment.positionOn(LocalDate.of(2026, 5, 31))).contains(originalPosition);
+        assertThat(employment.positionOn(LocalDate.of(2026, 6, 1))).contains(nextPosition);
+        assertThat(employment.positionOn(LocalDate.of(2025, 12, 31))).isEmpty();
+        assertThat(employment.pullDomainEvents())
+                .singleElement()
+                .isInstanceOf(PositionAssigned.class);
+        assertThat(employment.getVersion()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldRejectBackdatedPositionAssignmentWithoutMutatingHistory() {
+        var employment = newEmployment();
+        var originalHistory = employment.positionAssignments();
+
+        assertThatThrownBy(() -> employment.changePosition(
+                PositionRef.of(UUID.randomUUID()), LocalDate.of(2025, 12, 31)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> employment.changePosition(
+                PositionRef.of(UUID.randomUUID()), LocalDate.of(2026, 1, 1)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(employment.positionAssignments()).isEqualTo(originalHistory);
+        assertThat(employment.getVersion()).isZero();
+        assertThat(employment.pullDomainEvents()).hasSize(1);
+    }
+
+    @Test
+    void shouldClosePositionAssignmentOnEmploymentTermination() {
+        var employment = newEmployment();
+
+        employment.terminate(LocalDate.of(2026, 12, 31), "Contract completed");
+
+        assertThat(employment.positionAssignments())
+                .singleElement()
+                .satisfies(assignment -> assertThat(assignment.effectiveTo())
+                        .isEqualTo(LocalDate.of(2026, 12, 31)));
+        assertThat(employment.positionOn(LocalDate.of(2026, 12, 31))).isPresent();
+        assertThat(employment.positionOn(LocalDate.of(2027, 1, 1))).isEmpty();
+    }
+
+    @Test
+    void shouldRejectTerminationBeforeLatestPositionAssignment() {
+        var employment = newEmployment();
+        employment.changePosition(PositionRef.of(UUID.randomUUID()), LocalDate.of(2026, 7, 1));
+
+        assertThatThrownBy(() -> employment.terminate(
+                LocalDate.of(2026, 6, 30), "Contract completed"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
+        assertThat(employment.endDate()).isNull();
+        assertThat(employment.positionAssignments()).hasSize(2);
     }
 
     private static Employment newEmployment() {
