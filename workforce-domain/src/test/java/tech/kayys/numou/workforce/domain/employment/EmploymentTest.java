@@ -68,7 +68,7 @@ class EmploymentTest {
                 .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
-        assertThat(employment.version()).isZero();
+        assertThat(employment.getVersion()).isZero();
         assertThat(employment.pullDomainEvents()).hasSize(1);
     }
 
@@ -82,7 +82,7 @@ class EmploymentTest {
         assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
         assertThat(employment.endDate()).isNull();
         assertThat(employment.terminationReason()).isNull();
-        assertThat(employment.version()).isZero();
+        assertThat(employment.getVersion()).isZero();
     }
 
     @Test
@@ -128,7 +128,7 @@ class EmploymentTest {
         employment.changePosition(position);
 
         assertThat(employment.position()).isEqualTo(position);
-        assertThat(employment.version()).isZero();
+        assertThat(employment.getVersion()).isZero();
     }
 
     private static Employment newEmployment() {
