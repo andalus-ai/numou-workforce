@@ -59,12 +59,15 @@ class InMemoryCompensationTermsRepositoryTest {
     void save_allowsOverlappingIntervalsForDifferentEmployments() {
         InMemoryCompensationTermsRepository repository = new InMemoryCompensationTermsRepository();
 
-        repository.save(terms(EmploymentId.generate(), LocalDate.of(2026, 1, 1)))
+        EmploymentId firstEmployment = EmploymentId.generate();
+        EmploymentId secondEmployment = EmploymentId.generate();
+        repository.save(terms(firstEmployment, LocalDate.of(2026, 1, 1)))
                 .toCompletableFuture().join();
-        repository.save(terms(EmploymentId.generate(), LocalDate.of(2026, 1, 1)))
+        repository.save(terms(secondEmployment, LocalDate.of(2026, 1, 1)))
                 .toCompletableFuture().join();
 
-        assertThat(repository.findByEmployment(EmploymentId.generate()).toCompletableFuture().join()).isEmpty();
+        assertThat(repository.findByEmployment(firstEmployment).toCompletableFuture().join()).hasSize(1);
+        assertThat(repository.findByEmployment(secondEmployment).toCompletableFuture().join()).hasSize(1);
     }
 
     private CompensationTerms terms(EmploymentId employmentId, LocalDate effectiveFrom) {
