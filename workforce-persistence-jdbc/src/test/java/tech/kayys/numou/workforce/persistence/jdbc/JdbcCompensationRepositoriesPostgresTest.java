@@ -1,0 +1,185 @@
+package tech.kayys.numou.workforce.persistence.jdbc;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.postgresql.ds.PGSimpleDataSource;
+import tech.kayys.numou.foundation.domain.valueobject.Currency;
+import tech.kayys.numou.foundation.domain.valueobject.Money;
+import tech.kayys.numou.workforce.domain.compensation.*;
+import tech.kayys.numou.workforce.domain.employment.EmploymentId;
+import tech.kayys.numou.workforce.domain.paycomponent.PayComponentId;
+
+import javax.sql.DataSource;
+import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.LocalDate;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Testcontainers
+class JdbcCompensationRepositoriesPostgresTest {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    private DataSource dataSource;
+    private JdbcCompensationTermsRepository termsRepository;
+    private JdbcCompensationTermsCorrectionRepository correctionRepository;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        dataSource = dataSource();
+        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS workforce_compensation_corrections CASCADE");
+            s.execute("DROP TABLE IF EXISTS workforce_compensation_components CASCADE");
+            s.execute("DROP TABLE IF EXISTS workforce_compensation_terms CASCADE");
+            s.execute("DROP FUNCTION IF EXISTS workforce_reject_compensation_correction_mutation() CASCADE");
+            s.execute(migrationSql());
+        }
+        termsRepository = new JdbcCompensationTermsRepository(dataSource);
+        correctionRepository = new JdbcCompensationTermsCorrectionRepository(dataSource);
+    }
+
+    @Test
+    void persistsAndReconstitutesTermsAndComponentsWithoutDomainEvents() {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms terms = terms(employmentId, LocalDate.of(2026, 1, 1));
+        terms.addComponent(new CompensationComponent(
+                PayComponentId.generate(),
+                Money.of(new BigDecimal("125000.50"), Currency.of("IDR")),
+                CompensationComponentType.EARNING));
+
+        termsRepository.save(terms).toCompletableFuture().join();
+
+        CompensationTerms restored = termsRepository.findById(terms.getId()).toCompletableFuture().join().orElseThrow();
+        assertThat(restored.getId()).isEqualTo(terms.getId());
+        assertThat(restored.employmentId()).isEqualTo(employmentId);
+        assertThat(restored.basePay()).isEqualTo(terms.basePay());
+        assertThat(restored.payFrequency()).isEqualTo(PayFrequency.MONTHLY);
+        assertThat(restored.components()).containsExactlyElementsOf(terms.components());
+        assertThat(restored.status()).isEqualTo(CompensationTermsStatus.ACTIVE);
+        assertThat(restored.getDomainEvents()).isEmpty();
+        assertThat(termsRepository.findEffective(employmentId, LocalDate.of(2026, 1, 1))
+                .toCompletableFuture().join()).contains(restored);
+    }
+
+    @Test
+    void persistsEndTransitionAndKeepsHistoricalEffectiveLookup() {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms terms = terms(employmentId, LocalDate.of(2026, 1, 1));
+        terms.end(LocalDate.of(2026, 6, 30));
+        termsRepository.save(terms).toCompletableFuture().join();
+
+        CompensationTerms restored = termsRepository.findById(terms.getId()).toCompletableFuture().join().orElseThrow();
+        assertThat(restored.status()).isEqualTo(CompensationTermsStatus.ENDED);
+        assertThat(restored.effectiveTo()).isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(termsRepository.findEffective(employmentId, LocalDate.of(2026, 6, 30))
+                .toCompletableFuture().join()).contains(restored);
+        assertThat(termsRepository.findEffective(employmentId, LocalDate.of(2026, 7, 1))
+                .toCompletableFuture().join()).isEmpty();
+    }
+
+    @Test
+    void databaseExclusionConstraintRejectsConcurrentOrBypassedOverlap() {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms first = terms(employmentId, LocalDate.of(2026, 1, 1));
+        first.end(LocalDate.of(2026, 6, 30));
+        termsRepository.save(first).toCompletableFuture().join();
+
+        CompensationTerms overlapping = terms(employmentId, LocalDate.of(2026, 6, 30));
+        assertThatThrownBy(() -> termsRepository.save(overlapping).toCompletableFuture().join())
+                .isInstanceOf(CompletionException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+        assertThat(termsRepository.findByEmployment(employmentId).toCompletableFuture().join())
+                .containsExactly(first);
+    }
+
+    @Test
+    void allowsAdjacentTermsAndSameDatesForDifferentEmployments() {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms first = terms(employmentId, LocalDate.of(2026, 1, 1));
+        first.end(LocalDate.of(2026, 6, 30));
+        CompensationTerms next = terms(employmentId, LocalDate.of(2026, 7, 1));
+        CompensationTerms otherEmployment = terms(EmploymentId.generate(), LocalDate.of(2026, 1, 1));
+
+        termsRepository.save(first).toCompletableFuture().join();
+        termsRepository.save(next).toCompletableFuture().join();
+        termsRepository.save(otherEmployment).toCompletableFuture().join();
+
+        assertThat(termsRepository.findByEmployment(employmentId).toCompletableFuture().join())
+                .containsExactly(first, next);
+        assertThat(termsRepository.findByEmployment(otherEmployment.employmentId()).toCompletableFuture().join())
+                .containsExactly(otherEmployment);
+    }
+
+    @Test
+    void correctionRepositoryIsEmploymentScopedUniqueAndAppendOnly() throws Exception {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms previous = terms(employmentId, LocalDate.of(2026, 1, 1));
+        previous.end(LocalDate.of(2026, 6, 30));
+        CompensationTerms replacement = terms(employmentId, LocalDate.of(2026, 7, 1));
+        termsRepository.save(previous).toCompletableFuture().join();
+        termsRepository.save(replacement).toCompletableFuture().join();
+
+        CompensationTermsCorrection correction = CompensationTermsCorrection.record(
+                employmentId, previous.getId(), replacement.getId(),
+                LocalDate.of(2026, 7, 1), "Retroactive grade correction", "hr-operator");
+        correctionRepository.append(correction).toCompletableFuture().join();
+
+        assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join())
+                .containsExactly(correction);
+        assertThat(correctionRepository.findByEmployment(EmploymentId.generate()).toCompletableFuture().join())
+                .isEmpty();
+        assertThatThrownBy(() -> correctionRepository.append(new CompensationTermsCorrection(
+                UUID.randomUUID(), employmentId, previous.getId(), replacement.getId(),
+                LocalDate.of(2026, 7, 1), "Duplicate link", "hr-operator", java.time.Instant.now()))
+                .toCompletableFuture().join())
+                .isInstanceOf(CompletionException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+
+        assertThatThrownBy(() -> {
+            try (Connection c = dataSource.getConnection();
+                 Statement s = c.createStatement()) {
+                s.executeUpdate("DELETE FROM workforce_compensation_corrections WHERE correction_id = '"
+                        + correction.correctionId() + "'");
+            }
+        }).isInstanceOf(SQLException.class)
+          .hasMessageContaining("append-only");
+    }
+
+    private static CompensationTerms terms(EmploymentId employmentId, LocalDate start) {
+        return CompensationTerms.create(
+                CompensationTermsId.generate(),
+                employmentId,
+                Money.of(new BigDecimal("10000000.00"), Currency.of("IDR")),
+                PayFrequency.MONTHLY,
+                start);
+    }
+
+    private static DataSource dataSource() {
+        PGSimpleDataSource source = new PGSimpleDataSource();
+        source.setURL(POSTGRES.getJdbcUrl());
+        source.setUser(POSTGRES.getUsername());
+        source.setPassword(POSTGRES.getPassword());
+        return source;
+    }
+
+    private static String migrationSql() throws IOException {
+        try (InputStream in = JdbcCompensationRepositoriesPostgresTest.class.getResourceAsStream(
+                "/db/migration/V2__workforce_compensation_terms.sql")) {
+            if (in == null) throw new IllegalStateException("Compensation migration resource is missing");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+}
