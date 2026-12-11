@@ -59,9 +59,19 @@ boundary:
 - Termination remains terminal; duplicate termination and position changes
   after termination are rejected.
 - No-op position updates do not advance the aggregate version.
+- Position assignments are immutable effective-dated intervals with inclusive
+  boundaries; changing a position closes the prior interval on the preceding
+  day and opens the next interval on the requested effective date.
+- Position history can be queried for a business date and is exposed as an
+  immutable snapshot. A position change emits a `PositionAssigned` event.
+- Employment termination closes the latest open position assignment on the
+  effective termination date. Backdated assignments and termination before a
+  future-dated latest assignment are rejected.
 
 These checks are domain invariants, not HTTP validation. Adapters and command
-handlers must preserve the same semantics.
+handlers must preserve the same semantics. Historical corrections should be
+introduced as explicit audited correction workflows rather than rewriting
+closed intervals silently.
 
 ## Repository module inventory (current main branch)
 
