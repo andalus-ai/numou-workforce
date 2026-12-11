@@ -69,6 +69,11 @@ facts. The domain and application layers enforce the following contracts:
   for the same employment. Application validation gives a clear conflict;
   persistence adapters must enforce the interval constraint atomically to
   protect against concurrent writers.
+- Retroactive corrections are append-only audit records linking the superseded
+  terms revision to its replacement, with a business effective date, required
+  reason, actor and recorded timestamp. They do not mutate or delete either
+  revision. Duplicate correction links must be rejected; durable adapters must
+  enforce this idempotency constraint transactionally.
 
 Workforce owns compensation inputs and effective-dated terms. Finance owns
 payroll settlement, payment instructions and ledger posting. Historical
