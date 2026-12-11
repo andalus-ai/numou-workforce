@@ -37,27 +37,52 @@ class EmploymentTest {
 
     @Test
     void shouldSuspendResumeAndTerminateEmployment() {
-        var employment = Employment.start(
-                EmploymentId.generate(),
-                WorkerId.generate(),
-                OrganizationRef.of(UUID.randomUUID()),
-                PositionRef.of(UUID.randomUUID()),
-                EmploymentType.FIXED_TERM,
-                LocalDate.of(2026, 1, 1)
-        );
+        var employment = newEmployment();
         employment.pullDomainEvents();
 
-        employment.suspend("Unpaid sabbatical");
+        employment.suspend("  Unpaid sabbatical  ");
         assertThat(employment.status()).isEqualTo(EmploymentStatus.SUSPENDED);
-        assertThat(employment.pullDomainEvents().get(0)).isInstanceOf(EmploymentSuspended.class);
+        var suspendedEvents = employment.pullDomainEvents();
+        assertThat(suspendedEvents).hasSize(1);
+        assertThat(suspendedEvents.get(0)).isInstanceOf(EmploymentSuspended.class);
 
         employment.resume();
         assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
 
-        employment.terminate(LocalDate.of(2026, 12, 31), "Contract completed");
+        employment.terminate(LocalDate.of(2026, 12, 31), "  Contract completed  ");
         assertThat(employment.status()).isEqualTo(EmploymentStatus.TERMINATED);
         assertThat(employment.endDate()).isEqualTo(LocalDate.of(2026, 12, 31));
-        assertThat(employment.pullDomainEvents().get(1)).isInstanceOf(EmploymentTerminated.class);
+        assertThat(employment.terminationReason()).isEqualTo("Contract completed");
+        assertThat(employment.pullDomainEvents())
+                .filteredOn(event -> event instanceof EmploymentTerminated)
+                .hasSize(1);
+    }
+
+    @Test
+    void shouldRejectBlankOrOversizedSuspensionReasonWithoutChangingState() {
+        var employment = newEmployment();
+
+        assertThatThrownBy(() -> employment.suspend("  "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> employment.suspend("x".repeat(501)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
+        assertThat(employment.version()).isZero();
+        assertThat(employment.pullDomainEvents()).hasSize(1);
+    }
+
+    @Test
+    void shouldRejectInvalidTerminationReasonWithoutChangingState() {
+        var employment = newEmployment();
+
+        assertThatThrownBy(() -> employment.terminate(LocalDate.of(2026, 12, 31), " "))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
+        assertThat(employment.endDate()).isNull();
+        assertThat(employment.terminationReason()).isNull();
+        assertThat(employment.version()).isZero();
     }
 
     @Test
@@ -73,5 +98,47 @@ class EmploymentTest {
 
         assertThatThrownBy(() -> employment.terminate(LocalDate.of(2026, 5, 1), "Invalid date"))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThat(employment.status()).isEqualTo(EmploymentStatus.ACTIVE);
+        assertThat(employment.endDate()).isNull();
+    }
+
+    @Test
+    void shouldRejectChangesAfterTerminationAndDuplicateTermination() {
+        var employment = newEmployment();
+        employment.terminate(LocalDate.of(2026, 12, 31), "Contract completed");
+
+        assertThatThrownBy(() -> employment.terminate(LocalDate.of(2026, 12, 31), "Duplicate"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> employment.changePosition(PositionRef.of(UUID.randomUUID())))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void shouldNotIncrementVersionWhenPositionDoesNotChange() {
+        var position = PositionRef.of(UUID.randomUUID());
+        var employment = Employment.start(
+                EmploymentId.generate(),
+                WorkerId.generate(),
+                OrganizationRef.of(UUID.randomUUID()),
+                position,
+                EmploymentType.PERMANENT,
+                LocalDate.of(2026, 1, 1)
+        );
+
+        employment.changePosition(position);
+
+        assertThat(employment.position()).isEqualTo(position);
+        assertThat(employment.version()).isZero();
+    }
+
+    private static Employment newEmployment() {
+        return Employment.start(
+                EmploymentId.generate(),
+                WorkerId.generate(),
+                OrganizationRef.of(UUID.randomUUID()),
+                PositionRef.of(UUID.randomUUID()),
+                EmploymentType.FIXED_TERM,
+                LocalDate.of(2026, 1, 1)
+        );
     }
 }
