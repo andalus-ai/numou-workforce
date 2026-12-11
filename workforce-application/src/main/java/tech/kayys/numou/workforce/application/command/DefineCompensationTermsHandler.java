@@ -35,21 +35,34 @@ public class DefineCompensationTermsHandler implements CommandHandler<DefineComp
                     if (optEmployment.isEmpty()) {
                         return Uni.createFrom().item(Result.failure(ApplicationError.of("EMPLOYMENT_NOT_FOUND", "Employment not found")));
                     }
-                    CompensationTerms terms;
-                    try {
-                        terms = CompensationTerms.create(
-                                CompensationTermsId.generate(),
-                                cmd.employmentId(),
-                                cmd.basePay(),
-                                cmd.payFrequency(),
-                                cmd.effectiveFrom()
-                        );
-                    } catch (Exception e) {
-                        return Uni.createFrom().item(Result.failure(ApplicationError.of("INVALID_COMPENSATION_TERMS", e.getMessage())));
-                    }
-                    return Uni.createFrom().completionStage(compensationTermsRepository.save(terms))
-                            .chain(saved -> eventPublisher.publish(saved.pullDomainEvents())
-                                    .replaceWith(Result.success(saved.getId())));
+                    return Uni.createFrom().completionStage(compensationTermsRepository.findByEmployment(cmd.employmentId()))
+                            .chain(existingTerms -> {
+                                boolean overlaps = existingTerms.stream().anyMatch(existing ->
+                                        existing.effectiveTo() == null
+                                                || !existing.effectiveTo().isBefore(cmd.effectiveFrom()));
+                                if (overlaps) {
+                                    return Uni.createFrom().item(Result.failure(ApplicationError.of(
+                                            "COMPENSATION_TERMS_OVERLAP",
+                                            "New compensation terms overlap an existing effective-dated revision"
+                                    )));
+                                }
+
+                                CompensationTerms terms;
+                                try {
+                                    terms = CompensationTerms.create(
+                                            CompensationTermsId.generate(),
+                                            cmd.employmentId(),
+                                            cmd.basePay(),
+                                            cmd.payFrequency(),
+                                            cmd.effectiveFrom()
+                                    );
+                                } catch (Exception e) {
+                                    return Uni.createFrom().item(Result.failure(ApplicationError.of("INVALID_COMPENSATION_TERMS", e.getMessage())));
+                                }
+                                return Uni.createFrom().completionStage(compensationTermsRepository.save(terms))
+                                        .chain(saved -> eventPublisher.publish(saved.pullDomainEvents())
+                                                .replaceWith(Result.success(saved.getId())));
+                            });
                 });
     }
 }
