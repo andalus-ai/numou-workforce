@@ -46,32 +46,34 @@ platform capabilities that Workforce consumes.
 7. PII and payroll data require least-privilege access, data minimization,
    retention rules and redacted observability.
 
-## M2 — Employment lifecycle integrity
+## M2 — Employment and compensation history integrity
 
-The employment aggregate enforces lifecycle input integrity at the domain
-boundary:
+Employment lifecycle, position and compensation records are effective-dated
+facts. The domain and application layers enforce the following contracts:
 
 - Suspension and termination reasons are required, trimmed, and limited to
-  500 characters so events and audit records cannot carry blank or unbounded
-  free-form values.
-- Invalid lifecycle commands fail before status, version, timestamps, or
-  domain events are mutated.
-- Termination remains terminal; duplicate termination and position changes
-  after termination are rejected.
-- No-op position updates do not advance the aggregate version.
-- Position assignments are immutable effective-dated intervals with inclusive
-  boundaries; changing a position closes the prior interval on the preceding
-  day and opens the next interval on the requested effective date.
-- Position history can be queried for a business date and is exposed as an
-  immutable snapshot. A position change emits a `PositionAssigned` event.
-- Employment termination closes the latest open position assignment on the
-  effective termination date. Backdated assignments and termination before a
-  future-dated latest assignment are rejected.
+  500 characters. Invalid lifecycle commands do not mutate state or events.
+- Termination is terminal; duplicate termination and position changes after
+  termination are rejected. No-op position updates do not advance versions.
+- Position assignments use immutable inclusive date intervals. Changes close
+  the prior interval on the preceding day; history is queryable by business
+  date. Termination closes the latest open assignment.
+- Compensation terms preserve their inclusive effective interval after being
+  ended. Historical payroll queries must continue to resolve the old terms for
+  dates inside that interval.
+- Compensation components cannot silently replace an existing component ID,
+  and their currency must match the base-pay currency.
+- Ending compensation terms is a one-way transition; duplicate end commands
+  are rejected without another event.
+- A new open-ended compensation revision must not overlap an existing revision
+  for the same employment. Application validation gives a clear conflict;
+  persistence adapters must enforce the interval constraint atomically to
+  protect against concurrent writers.
 
-These checks are domain invariants, not HTTP validation. Adapters and command
-handlers must preserve the same semantics. Historical corrections should be
-introduced as explicit audited correction workflows rather than rewriting
-closed intervals silently.
+Workforce owns compensation inputs and effective-dated terms. Finance owns
+payroll settlement, payment instructions and ledger posting. Historical
+corrections must use an explicit audited correction workflow rather than
+rewriting closed terms.
 
 ## Repository module inventory (current main branch)
 

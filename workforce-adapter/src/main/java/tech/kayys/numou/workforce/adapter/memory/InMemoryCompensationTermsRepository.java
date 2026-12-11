@@ -18,9 +18,27 @@ public class InMemoryCompensationTermsRepository implements CompensationTermsRep
     private final Map<CompensationTermsId, CompensationTerms> store = new ConcurrentHashMap<>();
 
     @Override
-    public CompletionStage<CompensationTerms> save(CompensationTerms e) {
-        store.put(e.getId(), e);
-        return CompletableFuture.completedFuture(e);
+    public synchronized CompletionStage<CompensationTerms> save(CompensationTerms terms) {
+        boolean overlaps = store.values().stream()
+                .filter(existing -> !existing.getId().equals(terms.getId()))
+                .filter(existing -> existing.employmentId().equals(terms.employmentId()))
+                .anyMatch(existing -> intervalsOverlap(
+                        existing.effectiveFrom(), existing.effectiveTo(),
+                        terms.effectiveFrom(), terms.effectiveTo()
+                ));
+        if (overlaps) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Compensation terms overlap an existing revision"));
+        }
+        store.put(terms.getId(), terms);
+        return CompletableFuture.completedFuture(terms);
+    }
+
+    private boolean intervalsOverlap(LocalDate firstStart, LocalDate firstEnd,
+                                     LocalDate secondStart, LocalDate secondEnd) {
+        boolean firstEndsAfterSecondStarts = firstEnd == null || !firstEnd.isBefore(secondStart);
+        boolean secondEndsAfterFirstStarts = secondEnd == null || !secondEnd.isBefore(firstStart);
+        return firstEndsAfterSecondStarts && secondEndsAfterFirstStarts;
     }
 
     @Override

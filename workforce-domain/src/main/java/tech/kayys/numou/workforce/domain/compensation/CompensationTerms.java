@@ -9,15 +9,14 @@ import tech.kayys.numou.workforce.domain.paycomponent.PayComponentId;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * CompensationTerms aggregate root.
+ * Agreed, effective-dated compensation terms for one employment relationship.
  *
- * <p>Represents the agreed compensation terms for an Employment.
- * Always effective-dated and versioned to prevent overwriting historical compensation.
+ * <p>Historical terms remain queryable after they are ended. A new terms
+ * revision must start after the previous revision's inclusive end date.
  */
 public final class CompensationTerms extends AbstractAggregateRoot<CompensationTermsId> {
 
@@ -36,7 +35,7 @@ public final class CompensationTerms extends AbstractAggregateRoot<CompensationT
             PayFrequency payFrequency,
             LocalDate effectiveFrom
     ) {
-        super(id);
+        super(Objects.requireNonNull(id, "id must not be null"));
         this.employmentId = Objects.requireNonNull(employmentId, "employmentId must not be null");
         this.basePay = Objects.requireNonNull(basePay, "basePay must not be null");
         if (basePay.isNegative()) {
@@ -62,23 +61,25 @@ public final class CompensationTerms extends AbstractAggregateRoot<CompensationT
 
     public void addComponent(CompensationComponent component) {
         Objects.requireNonNull(component, "component must not be null");
-        if (status != CompensationTermsStatus.ACTIVE) {
-            throw new IllegalStateException("Cannot add component to non-active compensation terms");
+        requireActive("add component");
+        if (!basePay.currency().equals(component.amount().currency())) {
+            throw new IllegalArgumentException("Compensation component currency must match base pay currency");
         }
-        components.removeIf(c -> c.componentId().equals(component.componentId()));
+        if (components.stream().anyMatch(existing -> existing.componentId().equals(component.componentId()))) {
+            throw new IllegalArgumentException("Compensation component already exists: " + component.componentId());
+        }
         components.add(component);
     }
 
     public void removeComponent(PayComponentId componentId) {
         Objects.requireNonNull(componentId, "componentId must not be null");
-        if (status != CompensationTermsStatus.ACTIVE) {
-            throw new IllegalStateException("Cannot remove component from non-active compensation terms");
-        }
+        requireActive("remove component");
         components.removeIf(c -> c.componentId().equals(componentId));
     }
 
     public void end(LocalDate effectiveTo) {
         Objects.requireNonNull(effectiveTo, "effectiveTo must not be null");
+        requireActive("end");
         if (effectiveTo.isBefore(effectiveFrom)) {
             throw new IllegalArgumentException("End date cannot precede effective date");
         }
@@ -87,15 +88,20 @@ public final class CompensationTerms extends AbstractAggregateRoot<CompensationT
         raise(new CompensationTermsEnded(getId(), employmentId, effectiveTo));
     }
 
+    /**
+     * Tests the business-date interval, independent of the record's current
+     * lifecycle status. Ended terms remain effective for their historical dates.
+     */
     public boolean isEffectiveOn(LocalDate date) {
         Objects.requireNonNull(date, "date must not be null");
+        return !date.isBefore(effectiveFrom)
+                && (effectiveTo == null || !date.isAfter(effectiveTo));
+    }
+
+    private void requireActive(String operation) {
         if (status != CompensationTermsStatus.ACTIVE) {
-            return false;
+            throw new IllegalStateException("Cannot " + operation + " non-active compensation terms");
         }
-        if (date.isBefore(effectiveFrom)) {
-            return false;
-        }
-        return effectiveTo == null || !date.isAfter(effectiveTo);
     }
 
     public EmploymentId employmentId() {
@@ -111,7 +117,7 @@ public final class CompensationTerms extends AbstractAggregateRoot<CompensationT
     }
 
     public List<CompensationComponent> components() {
-        return Collections.unmodifiableList(components);
+        return List.copyOf(components);
     }
 
     public LocalDate effectiveFrom() {
