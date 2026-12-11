@@ -59,6 +59,36 @@ public final class CompensationTerms extends AbstractAggregateRoot<CompensationT
         return terms;
     }
 
+    /**
+     * Reconstitutes persisted state without leaving creation or end events pending.
+     */
+    public static CompensationTerms reconstitute(
+            CompensationTermsId id,
+            EmploymentId employmentId,
+            Money basePay,
+            PayFrequency payFrequency,
+            LocalDate effectiveFrom,
+            LocalDate effectiveTo,
+            CompensationTermsStatus status,
+            List<CompensationComponent> components
+    ) {
+        Objects.requireNonNull(status, "status must not be null");
+        CompensationTerms terms = new CompensationTerms(id, employmentId, basePay, payFrequency, effectiveFrom);
+        for (CompensationComponent component : Objects.requireNonNull(components, "components must not be null")) {
+            terms.addComponent(component);
+        }
+        if (status == CompensationTermsStatus.ENDED) {
+            if (effectiveTo == null) {
+                throw new IllegalArgumentException("Ended compensation terms require an end date");
+            }
+            terms.end(effectiveTo);
+        } else if (effectiveTo != null) {
+            throw new IllegalArgumentException("Active compensation terms cannot have an end date");
+        }
+        terms.pullDomainEvents();
+        return terms;
+    }
+
     public void addComponent(CompensationComponent component) {
         Objects.requireNonNull(component, "component must not be null");
         requireActive("add component");
