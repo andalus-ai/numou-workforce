@@ -62,6 +62,16 @@ public record CompensationTermsCorrection(
     }
 
     @Override
+    public UUID eventId() {
+        return correctionId;
+    }
+
+    @Override
+    public Instant occurredAt() {
+        return recordedAt;
+    }
+
+    @Override
     public String eventType() {
         return "workforce.compensation.terms-corrected";
     }
