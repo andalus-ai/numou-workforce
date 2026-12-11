@@ -5,11 +5,15 @@ import tech.kayys.numou.workforce.domain.employment.event.EmploymentResumed;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentStarted;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentSuspended;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentTerminated;
+import tech.kayys.numou.workforce.domain.employment.event.PositionAssigned;
 import tech.kayys.numou.workforce.domain.worker.WorkerId;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Employment aggregate root representing the formal or operational relationship
@@ -28,6 +32,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
     private final LocalDate startDate;
     private LocalDate endDate;
     private String terminationReason;
+    private final List<PositionAssignment> positionAssignments = new ArrayList<>();
 
     private Employment(
             EmploymentId id,
@@ -44,6 +49,9 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
         this.type = Objects.requireNonNull(type, "EmploymentType must not be null");
         this.startDate = Objects.requireNonNull(startDate, "StartDate must not be null");
         this.status = EmploymentStatus.ACTIVE;
+        if (position != null) {
+            this.positionAssignments.add(PositionAssignment.open(position, startDate));
+        }
     }
 
     public static Employment start(
@@ -95,6 +103,15 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             throw new IllegalArgumentException("Termination date cannot be before start date");
         }
 
+        PositionAssignment latestAssignment = latestPositionAssignment();
+        if (latestAssignment != null && effectiveDate.isBefore(latestAssignment.effectiveFrom())) {
+            throw new IllegalArgumentException("Termination date cannot precede the latest position assignment");
+        }
+
+        if (latestAssignment != null && latestAssignment.effectiveTo() == null) {
+            replaceLatestAssignment(latestAssignment.closeOn(effectiveDate));
+        }
+
         this.status = EmploymentStatus.TERMINATED;
         this.endDate = effectiveDate;
         this.terminationReason = validatedReason;
@@ -103,16 +120,75 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
         raise(new EmploymentTerminated(id, workerId, effectiveDate, validatedReason));
     }
 
+    /**
+     * Compatibility method for callers that do not yet supply an effective date.
+     * New integrations should call {@link #changePosition(PositionRef, LocalDate)}.
+     */
     public void changePosition(PositionRef newPosition) {
+        changePosition(newPosition, LocalDate.now());
+    }
+
+    /**
+     * Assigns a position from an effective date while preserving the previous
+     * assignment as an immutable, closed interval.
+     */
+    public void changePosition(PositionRef newPosition, LocalDate effectiveFrom) {
+        Objects.requireNonNull(newPosition, "Position must not be null");
+        Objects.requireNonNull(effectiveFrom, "Position effective date must not be null");
+
         if (status == EmploymentStatus.TERMINATED) {
             throw new IllegalStateException("Cannot change position of terminated employment");
+        }
+        if (effectiveFrom.isBefore(startDate)) {
+            throw new IllegalArgumentException("Position effective date cannot be before employment start date");
+        }
+        if (endDate != null && effectiveFrom.isAfter(endDate)) {
+            throw new IllegalArgumentException("Position effective date cannot be after employment end date");
         }
         if (Objects.equals(position, newPosition)) {
             return;
         }
+
+        PositionAssignment previous = latestPositionAssignment();
+        if (previous != null && !effectiveFrom.isAfter(previous.effectiveFrom())) {
+            throw new IllegalArgumentException("Position assignments must have strictly increasing effective dates");
+        }
+
+        PositionRef previousPosition = position;
+        if (previous != null) {
+            replaceLatestAssignment(previous.closeOn(effectiveFrom.minusDays(1)));
+        }
+        positionAssignments.add(PositionAssignment.open(newPosition, effectiveFrom));
         this.position = newPosition;
         this.updatedAt = Instant.now();
         incrementVersion();
+        raise(new PositionAssigned(id, workerId, previousPosition, newPosition, effectiveFrom));
+    }
+
+    /**
+     * Returns the position assigned at the supplied business date.
+     */
+    public Optional<PositionRef> positionOn(LocalDate date) {
+        Objects.requireNonNull(date, "Position lookup date must not be null");
+        return positionAssignments.stream()
+                .filter(assignment -> assignment.contains(date))
+                .map(PositionAssignment::position)
+                .findFirst();
+    }
+
+    /**
+     * Returns an immutable snapshot of the employment's complete position history.
+     */
+    public List<PositionAssignment> positionAssignments() {
+        return List.copyOf(positionAssignments);
+    }
+
+    private PositionAssignment latestPositionAssignment() {
+        return positionAssignments.isEmpty() ? null : positionAssignments.get(positionAssignments.size() - 1);
+    }
+
+    private void replaceLatestAssignment(PositionAssignment replacement) {
+        positionAssignments.set(positionAssignments.size() - 1, replacement);
     }
 
     private static String requireReason(String reason, String fieldName) {
