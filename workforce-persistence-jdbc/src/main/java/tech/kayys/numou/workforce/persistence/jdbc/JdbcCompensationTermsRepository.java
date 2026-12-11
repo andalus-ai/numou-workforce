@@ -50,8 +50,8 @@ public final class JdbcCompensationTermsRepository implements CompensationTermsR
                     p.setBigDecimal(3, terms.basePay().amount());
                     p.setString(4, terms.basePay().currency().code());
                     p.setString(5, terms.payFrequency().name());
-                    p.setDate(6, Date.valueOf(terms.effectiveFrom()));
-                    p.setDate(7, terms.effectiveTo() == null ? null : Date.valueOf(terms.effectiveTo()));
+                    p.setDate(6, java.sql.Date.valueOf(terms.effectiveFrom()));
+                    p.setDate(7, terms.effectiveTo() == null ? null : java.sql.Date.valueOf(terms.effectiveTo()));
                     p.setString(8, terms.status().name());
                     p.executeUpdate();
                 }
@@ -143,8 +143,8 @@ public final class JdbcCompensationTermsRepository implements CompensationTermsR
                 + " AND (effective_to IS NULL OR effective_to >= ?)",
                 p -> {
                     p.setObject(1, employmentId.value());
-                    p.setDate(2, Date.valueOf(date));
-                    p.setDate(3, Date.valueOf(date));
+                    p.setDate(2, java.sql.Date.valueOf(date));
+                    p.setDate(3, java.sql.Date.valueOf(date));
                 });
     }
 
