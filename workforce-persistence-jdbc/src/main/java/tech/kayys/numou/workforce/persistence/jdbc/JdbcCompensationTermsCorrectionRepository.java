@@ -37,7 +37,7 @@ public final class JdbcCompensationTermsCorrectionRepository implements Compensa
             p.setObject(2, correction.employmentId().value());
             p.setObject(3, correction.supersededTermsId().value());
             p.setObject(4, correction.replacementTermsId().value());
-            p.setDate(5, Date.valueOf(correction.effectiveFrom()));
+            p.setDate(5, java.sql.Date.valueOf(correction.effectiveFrom()));
             p.setString(6, correction.reason());
             p.setString(7, correction.recordedBy());
             p.setTimestamp(8, Timestamp.from(correction.recordedAt()));
