@@ -2,7 +2,6 @@ package tech.kayys.numou.workforce.application.command;
 
 import io.smallrye.mutiny.Uni;
 import tech.kayys.numou.foundation.application.command.CommandHandler;
-import tech.kayys.numou.foundation.application.event.EventPublisher;
 import tech.kayys.numou.foundation.application.result.ApplicationError;
 import tech.kayys.numou.foundation.application.result.Result;
 import tech.kayys.numou.foundation.domain.event.DomainEvent;
@@ -12,7 +11,6 @@ import tech.kayys.numou.workforce.domain.compensation.CompensationTermsId;
 import tech.kayys.numou.workforce.spi.port.CompensationRevisionStore;
 import tech.kayys.numou.workforce.spi.port.CompensationTermsRepository;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -22,16 +20,13 @@ public final class CorrectCompensationTermsHandler implements
 
     private final CompensationTermsRepository termsRepository;
     private final CompensationRevisionStore revisionStore;
-    private final EventPublisher eventPublisher;
 
     public CorrectCompensationTermsHandler(
             CompensationTermsRepository termsRepository,
-            CompensationRevisionStore revisionStore,
-            EventPublisher eventPublisher
+            CompensationRevisionStore revisionStore
     ) {
         this.termsRepository = Objects.requireNonNull(termsRepository);
         this.revisionStore = Objects.requireNonNull(revisionStore);
-        this.eventPublisher = Objects.requireNonNull(eventPublisher);
     }
 
     @Override
@@ -64,16 +59,10 @@ public final class CorrectCompensationTermsHandler implements
                                 "INVALID_COMPENSATION_CORRECTION", invalid.getMessage())));
                     }
 
+                    List<DomainEvent> events = replacement.pullDomainEvents();
                     return Uni.createFrom().completionStage(
-                                    revisionStore.revise(superseded, replacement, correction))
-                            .chain(savedCorrection -> {
-                                List<DomainEvent> events = new ArrayList<>();
-                                events.addAll(superseded.pullDomainEvents());
-                                events.addAll(replacement.pullDomainEvents());
-                                events.add(savedCorrection);
-                                return eventPublisher.publish(List.copyOf(events))
-                                        .replaceWith(Result.success(replacement.getId()));
-                            });
+                                    revisionStore.revise(superseded, replacement, correction, events))
+                            .replaceWith(Result.success(replacement.getId()));
                 });
     }
 }
