@@ -22,6 +22,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.UUID;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,7 +35,8 @@ class JdbcCompensationRepositoriesPostgresTest {
 
     private DataSource dataSource;
     private JdbcCompensationTermsRepository termsRepository;
-    private JdbcCompensationTermsCorrectionRepository correctionRepository;\n    private JdbcCompensationRevisionStore revisionStore;
+    private JdbcCompensationTermsCorrectionRepository correctionRepository;
+    private JdbcCompensationRevisionStore revisionStore;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -43,12 +45,22 @@ class JdbcCompensationRepositoriesPostgresTest {
             s.execute("DROP TABLE IF EXISTS workforce_compensation_corrections CASCADE");
             s.execute("DROP TABLE IF EXISTS workforce_compensation_components CASCADE");
             s.execute("DROP TABLE IF EXISTS workforce_compensation_terms CASCADE");
+            s.execute("DROP TABLE IF EXISTS platform_outbox CASCADE");
+            s.execute("""
+                    CREATE TABLE platform_outbox (
+                        entry_id UUID PRIMARY KEY, event_id UUID NOT NULL UNIQUE, tenant_id UUID,
+                        event_type TEXT NOT NULL, payload JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+                        available_at TIMESTAMPTZ NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                        locked_until TIMESTAMPTZ, published_at TIMESTAMPTZ, last_error TEXT
+                    )
+                    """);
             s.execute("DROP FUNCTION IF EXISTS workforce_reject_compensation_correction_mutation() CASCADE");
             s.execute("DROP FUNCTION IF EXISTS reject_compensation_audit_insert() CASCADE");
             s.execute(migrationSql());
         }
         termsRepository = new JdbcCompensationTermsRepository(dataSource);
-        correctionRepository = new JdbcCompensationTermsCorrectionRepository(dataSource);\n        revisionStore = new JdbcCompensationRevisionStore(dataSource);
+        correctionRepository = new JdbcCompensationTermsCorrectionRepository(dataSource);
+        revisionStore = new JdbcCompensationRevisionStore(dataSource);
     }
 
     @Test
@@ -170,7 +182,7 @@ class JdbcCompensationRepositoriesPostgresTest {
                 employmentId, previous.getId(), replacement.getId(),
                 replacement.effectiveFrom(), "Corrected salary grade", "hr-operator");
 
-        revisionStore.revise(previous, replacement, correction).toCompletableFuture().join();
+        revisionStore.revise(previous, replacement, correction, replacement.pullDomainEvents()).toCompletableFuture().join();
 
         CompensationTerms storedPrevious = termsRepository.findById(previous.getId()).toCompletableFuture().join().orElseThrow();
         CompensationTerms storedReplacement = termsRepository.findById(replacement.getId()).toCompletableFuture().join().orElseThrow();
@@ -180,6 +192,7 @@ class JdbcCompensationRepositoriesPostgresTest {
         assertThat(storedReplacement.effectiveFrom()).isEqualTo(LocalDate.of(2026, 7, 1));
         assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join())
                 .containsExactly(correction);
+        assertThat(outboxCount()).isEqualTo(3);
     }
 
     @Test
@@ -206,7 +219,7 @@ class JdbcCompensationRepositoriesPostgresTest {
                     """);
         }
 
-        assertThatThrownBy(() -> revisionStore.revise(previous, replacement, correction)
+        assertThatThrownBy(() -> revisionStore.revise(previous, replacement, correction, replacement.pullDomainEvents())
                 .toCompletableFuture().join())
                 .isInstanceOf(IllegalStateException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
@@ -216,6 +229,17 @@ class JdbcCompensationRepositoriesPostgresTest {
         assertThat(persistedPrevious.effectiveTo()).isNull();
         assertThat(termsRepository.findById(replacement.getId()).toCompletableFuture().join()).isEmpty();
         assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join()).isEmpty();
+        assertThat(outboxCount()).isZero();
+    }
+
+    private long outboxCount() {
+        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement();
+             var rows = s.executeQuery("SELECT count(*) FROM platform_outbox")) {
+            rows.next();
+            return rows.getLong(1);
+        } catch (SQLException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     private static CompensationTerms terms(EmploymentId employmentId, LocalDate start) {
