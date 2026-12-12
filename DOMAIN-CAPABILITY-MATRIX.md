@@ -71,9 +71,12 @@ facts. The domain and application layers enforce the following contracts:
   protect against concurrent writers.
 - Retroactive corrections are append-only audit records linking the superseded
   terms revision to its replacement, with a business effective date, required
-  reason, actor and recorded timestamp. They do not mutate or delete either
-  revision. Duplicate correction links must be rejected; durable adapters must
-  enforce this idempotency constraint transactionally.
+  reason, actor and recorded timestamp. The revision operation closes the
+  superseded interval on the day before the replacement takes effect; it never
+  deletes historical terms or mutates/deletes an accepted correction record.
+  Closing the interval, inserting replacement terms/components and appending
+  the correction must be one database transaction. Duplicate correction links
+  must be rejected by durable storage.
 
 Workforce owns compensation inputs and effective-dated terms. Finance owns
 payroll settlement, payment instructions and ledger posting. Historical
