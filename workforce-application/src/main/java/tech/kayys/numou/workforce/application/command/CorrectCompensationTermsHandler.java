@@ -73,10 +73,7 @@ public final class CorrectCompensationTermsHandler implements
                                 events.add(savedCorrection);
                                 return eventPublisher.publish(List.copyOf(events))
                                         .replaceWith(Result.success(replacement.getId()));
-                            })
-                            .onFailure().recoverWithItem(failure -> Result.failure(ApplicationError.of(
-                                    "COMPENSATION_REVISION_FAILED",
-                                    failure.getMessage() == null ? "Compensation revision failed" : failure.getMessage())));
+                            });
                 });
     }
 }
