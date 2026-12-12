@@ -77,6 +77,12 @@ facts. The domain and application layers enforce the following contracts:
   Closing the interval, inserting replacement terms/components and appending
   the correction must be one database transaction. Duplicate correction links
   must be rejected by durable storage.
+- The compensation correction transaction appends its domain events to the shared
+  Core `platform_outbox` table using the same JDBC connection and commit. Workforce
+  does not own a second outbox schema. The Core V100 reliability migration must be
+  applied before enabling this adapter; the shared relay must register its generic
+  `JsonDomainEvent` fallback. Tenant metadata propagation remains a deployment
+  integration requirement because compensation aggregates currently carry no tenant ID.
 
 Workforce owns compensation inputs and effective-dated terms. Finance owns
 payroll settlement, payment instructions and ledger posting. Historical
