@@ -22,7 +22,6 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.UUID;
-import java.util.concurrent.CompletionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -100,7 +99,7 @@ class JdbcCompensationRepositoriesPostgresTest {
 
         CompensationTerms overlapping = terms(employmentId, LocalDate.of(2026, 6, 30));
         assertThatThrownBy(() -> termsRepository.save(overlapping).toCompletableFuture().join())
-                .isInstanceOf(CompletionException.class)
+                .isInstanceOf(IllegalStateException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
         assertThat(termsRepository.findByEmployment(employmentId).toCompletableFuture().join())
                 .containsExactly(first);
@@ -146,7 +145,7 @@ class JdbcCompensationRepositoriesPostgresTest {
                 UUID.randomUUID(), employmentId, previous.getId(), replacement.getId(),
                 LocalDate.of(2026, 7, 1), "Duplicate link", "hr-operator", java.time.Instant.now()))
                 .toCompletableFuture().join())
-                .isInstanceOf(CompletionException.class)
+                .isInstanceOf(IllegalStateException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
 
         assertThatThrownBy(() -> {
@@ -209,7 +208,7 @@ class JdbcCompensationRepositoriesPostgresTest {
 
         assertThatThrownBy(() -> revisionStore.revise(previous, replacement, correction)
                 .toCompletableFuture().join())
-                .isInstanceOf(CompletionException.class)
+                .isInstanceOf(IllegalStateException.class)
                 .hasRootCauseInstanceOf(SQLException.class);
 
         CompensationTerms persistedPrevious = termsRepository.findById(previous.getId()).toCompletableFuture().join().orElseThrow();
