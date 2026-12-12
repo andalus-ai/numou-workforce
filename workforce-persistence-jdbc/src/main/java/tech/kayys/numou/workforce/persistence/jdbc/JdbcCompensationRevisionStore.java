@@ -39,7 +39,7 @@ public final class JdbcCompensationRevisionStore implements CompensationRevision
             List<DomainEvent> additionalEvents
     ) {
         validate(superseded, replacement, correction);
-        Objects.requireNonNull(additionalEvents, 'additionalEvents');
+        Objects.requireNonNull(additionalEvents, "additionalEvents");
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
