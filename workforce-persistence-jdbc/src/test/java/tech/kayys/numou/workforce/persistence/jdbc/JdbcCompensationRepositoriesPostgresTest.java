@@ -35,7 +35,7 @@ class JdbcCompensationRepositoriesPostgresTest {
 
     private DataSource dataSource;
     private JdbcCompensationTermsRepository termsRepository;
-    private JdbcCompensationTermsCorrectionRepository correctionRepository;
+    private JdbcCompensationTermsCorrectionRepository correctionRepository;\n    private JdbcCompensationRevisionStore revisionStore;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -48,7 +48,7 @@ class JdbcCompensationRepositoriesPostgresTest {
             s.execute(migrationSql());
         }
         termsRepository = new JdbcCompensationTermsRepository(dataSource);
-        correctionRepository = new JdbcCompensationTermsCorrectionRepository(dataSource);
+        correctionRepository = new JdbcCompensationTermsCorrectionRepository(dataSource);\n        revisionStore = new JdbcCompensationRevisionStore(dataSource);
     }
 
     @Test
@@ -156,6 +156,66 @@ class JdbcCompensationRepositoriesPostgresTest {
             }
         }).isInstanceOf(SQLException.class)
           .hasMessageContaining("append-only");
+    }
+
+
+    @Test
+    void compensationRevisionCommitsSupersededReplacementAndAuditTogether() {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms previous = terms(employmentId, LocalDate.of(2026, 1, 1));
+        termsRepository.save(previous).toCompletableFuture().join();
+
+        CompensationTerms replacement = terms(employmentId, LocalDate.of(2026, 7, 1));
+        CompensationTermsCorrection correction = CompensationTermsCorrection.record(
+                employmentId, previous.getId(), replacement.getId(),
+                replacement.effectiveFrom(), "Corrected salary grade", "hr-operator");
+
+        revisionStore.revise(previous, replacement, correction).toCompletableFuture().join();
+
+        CompensationTerms storedPrevious = termsRepository.findById(previous.getId()).toCompletableFuture().join().orElseThrow();
+        CompensationTerms storedReplacement = termsRepository.findById(replacement.getId()).toCompletableFuture().join().orElseThrow();
+        assertThat(storedPrevious.status()).isEqualTo(CompensationTermsStatus.ENDED);
+        assertThat(storedPrevious.effectiveTo()).isEqualTo(LocalDate.of(2026, 6, 30));
+        assertThat(storedReplacement.status()).isEqualTo(CompensationTermsStatus.ACTIVE);
+        assertThat(storedReplacement.effectiveFrom()).isEqualTo(LocalDate.of(2026, 7, 1));
+        assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join())
+                .containsExactly(correction);
+    }
+
+    @Test
+    void compensationRevisionRollsBackEveryWriteWhenAuditAppendFails() throws Exception {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms previous = terms(employmentId, LocalDate.of(2026, 1, 1));
+        termsRepository.save(previous).toCompletableFuture().join();
+        CompensationTerms replacement = terms(employmentId, LocalDate.of(2026, 7, 1));
+        CompensationTermsCorrection correction = CompensationTermsCorrection.record(
+                employmentId, previous.getId(), replacement.getId(),
+                replacement.effectiveFrom(), "Correction rejected by audit sink", "hr-operator");
+
+        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
+            s.execute("""
+                    CREATE FUNCTION reject_compensation_audit_insert()
+                    RETURNS trigger LANGUAGE plpgsql AS $
+                    BEGIN
+                        RAISE EXCEPTION 'simulated audit persistence failure';
+                    END;
+                    $;
+                    CREATE TRIGGER reject_compensation_audit_insert
+                    BEFORE INSERT ON workforce_compensation_corrections
+                    FOR EACH ROW EXECUTE FUNCTION reject_compensation_audit_insert();
+                    """);
+        }
+
+        assertThatThrownBy(() -> revisionStore.revise(previous, replacement, correction)
+                .toCompletableFuture().join())
+                .isInstanceOf(CompletionException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+
+        CompensationTerms persistedPrevious = termsRepository.findById(previous.getId()).toCompletableFuture().join().orElseThrow();
+        assertThat(persistedPrevious.status()).isEqualTo(CompensationTermsStatus.ACTIVE);
+        assertThat(persistedPrevious.effectiveTo()).isNull();
+        assertThat(termsRepository.findById(replacement.getId()).toCompletableFuture().join()).isEmpty();
+        assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join()).isEmpty();
     }
 
     private static CompensationTerms terms(EmploymentId employmentId, LocalDate start) {
