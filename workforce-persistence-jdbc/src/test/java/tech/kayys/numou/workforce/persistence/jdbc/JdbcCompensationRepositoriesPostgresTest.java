@@ -232,6 +232,43 @@ class JdbcCompensationRepositoriesPostgresTest {
         assertThat(outboxCount()).isZero();
     }
 
+    @Test
+    void compensationRevisionRollsBackWhenSharedOutboxAppendFails() throws Exception {
+        EmploymentId employmentId = EmploymentId.generate();
+        CompensationTerms previous = terms(employmentId, LocalDate.of(2026, 1, 1));
+        termsRepository.save(previous).toCompletableFuture().join();
+        CompensationTerms replacement = terms(employmentId, LocalDate.of(2026, 7, 1));
+        CompensationTermsCorrection correction = CompensationTermsCorrection.record(
+                employmentId, previous.getId(), replacement.getId(),
+                replacement.effectiveFrom(), "Outbox unavailable", "hr-operator");
+
+        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
+            s.execute("""
+                    CREATE FUNCTION reject_platform_outbox_insert()
+                    RETURNS trigger LANGUAGE plpgsql AS $
+                    BEGIN
+                        RAISE EXCEPTION 'simulated outbox persistence failure';
+                    END;
+                    $;
+                    CREATE TRIGGER reject_platform_outbox_insert
+                    BEFORE INSERT ON platform_outbox
+                    FOR EACH ROW EXECUTE FUNCTION reject_platform_outbox_insert();
+                    """);
+        }
+
+        assertThatThrownBy(() -> revisionStore.revise(
+                previous, replacement, correction, replacement.pullDomainEvents()).toCompletableFuture().join())
+                .isInstanceOf(IllegalStateException.class)
+                .hasRootCauseInstanceOf(SQLException.class);
+
+        CompensationTerms persistedPrevious = termsRepository.findById(previous.getId()).toCompletableFuture().join().orElseThrow();
+        assertThat(persistedPrevious.status()).isEqualTo(CompensationTermsStatus.ACTIVE);
+        assertThat(persistedPrevious.effectiveTo()).isNull();
+        assertThat(termsRepository.findById(replacement.getId()).toCompletableFuture().join()).isEmpty();
+        assertThat(correctionRepository.findByEmployment(employmentId).toCompletableFuture().join()).isEmpty();
+        assertThat(outboxCount()).isZero();
+    }
+
     private long outboxCount() {
         try (Connection c = dataSource.getConnection(); Statement s = c.createStatement();
              var rows = s.executeQuery("SELECT count(*) FROM platform_outbox")) {
