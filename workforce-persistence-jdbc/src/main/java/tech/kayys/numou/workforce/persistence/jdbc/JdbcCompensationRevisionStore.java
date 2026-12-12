@@ -5,6 +5,8 @@ import tech.kayys.numou.workforce.domain.compensation.CompensationTerms;
 import tech.kayys.numou.workforce.domain.compensation.CompensationTermsCorrection;
 import tech.kayys.numou.workforce.domain.compensation.CompensationTermsStatus;
 import tech.kayys.numou.workforce.spi.port.CompensationRevisionStore;
+import tech.kayys.numou.foundation.domain.event.DomainEvent;
+import java.util.List;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -33,9 +35,11 @@ public final class JdbcCompensationRevisionStore implements CompensationRevision
     public CompletionStage<CompensationTermsCorrection> revise(
             CompensationTerms superseded,
             CompensationTerms replacement,
-            CompensationTermsCorrection correction
+            CompensationTermsCorrection correction,
+            List<DomainEvent> additionalEvents
     ) {
         validate(superseded, replacement, correction);
+        Objects.requireNonNull(additionalEvents, 'additionalEvents');
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
@@ -46,6 +50,10 @@ public final class JdbcCompensationRevisionStore implements CompensationRevision
                 insertReplacement(connection, replacement);
                 insertComponents(connection, replacement);
                 appendCorrection(connection, correction);
+                java.util.ArrayList<DomainEvent> events = new java.util.ArrayList<>(additionalEvents);
+                events.addAll(superseded.pullDomainEvents());
+                events.add(correction);
+                appendPlatformOutbox(connection, events);
                 connection.commit();
                 return CompletableFuture.completedFuture(correction);
             } catch (SQLException | RuntimeException failure) {
@@ -178,6 +186,33 @@ public final class JdbcCompensationRevisionStore implements CompensationRevision
             statement.setString(7, correction.recordedBy());
             statement.setTimestamp(8, java.sql.Timestamp.from(correction.recordedAt()));
             statement.executeUpdate();
+        }
+    }
+
+
+    /**
+     * Writes to the shared platform_outbox table from this exact JDBC connection.
+     * This table is provisioned by Numou Core migration V100; Workforce deliberately
+     * does not create a parallel outbox schema.
+     */
+    private static void appendPlatformOutbox(Connection connection, List<DomainEvent> events)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                INSERT INTO platform_outbox
+                    (entry_id, event_id, tenant_id, event_type, payload, created_at, available_at)
+                VALUES (?, ?, NULL, ?, CAST(? AS jsonb), ?, ?)
+                ON CONFLICT (event_id) DO NOTHING
+                """)) {
+            for (DomainEvent event : events) {
+                statement.setObject(1, event.eventId());
+                statement.setObject(2, event.eventId());
+                statement.setString(3, event.eventType());
+                statement.setString(4, JdbcPlatformOutboxJson.serialize(event));
+                statement.setTimestamp(5, java.sql.Timestamp.from(event.occurredAt()));
+                statement.setTimestamp(6, java.sql.Timestamp.from(event.occurredAt()));
+                statement.addBatch();
+            }
+            statement.executeBatch();
         }
     }
 
