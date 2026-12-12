@@ -45,6 +45,7 @@ class JdbcCompensationRepositoriesPostgresTest {
             s.execute("DROP TABLE IF EXISTS workforce_compensation_components CASCADE");
             s.execute("DROP TABLE IF EXISTS workforce_compensation_terms CASCADE");
             s.execute("DROP FUNCTION IF EXISTS workforce_reject_compensation_correction_mutation() CASCADE");
+            s.execute("DROP FUNCTION IF EXISTS reject_compensation_audit_insert() CASCADE");
             s.execute(migrationSql());
         }
         termsRepository = new JdbcCompensationTermsRepository(dataSource);
