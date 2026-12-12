@@ -21,7 +21,10 @@
 
 ## Multi-tenancy and security
 - Derive tenant scope from trusted Tenancy context, never from an untrusted
-  request field alone.
+  request field alone. Application use cases should consume
+  `WorkforceTenantContextProvider`; inbound adapters must populate it only
+  after authentication and active-tenant membership verification. Never accept
+  a tenant ID from command DTOs or request payloads.
 - Include tenant scope in all tenant-owned reads and writes, uniqueness
   constraints, background jobs, outbox records and idempotency keys.
 - Authorize every state-changing use case through Security/application ports.
