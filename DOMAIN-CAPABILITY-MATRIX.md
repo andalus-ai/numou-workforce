@@ -81,8 +81,17 @@ facts. The domain and application layers enforce the following contracts:
   Core `platform_outbox` table using the same JDBC connection and commit. Workforce
   does not own a second outbox schema. The Core V100 reliability migration must be
   applied before enabling this adapter; the shared relay must register its generic
-  `JsonDomainEvent` fallback. Tenant metadata propagation remains a deployment
-  integration requirement because compensation aggregates currently carry no tenant ID.
+  `JsonDomainEvent` fallback. The Workforce application now defines
+  `WorkforceTenantContext` and `WorkforceTenantContextProvider` as the trusted
+  identity boundary; adapters must resolve these from authenticated Tenancy and
+  Security context, never from command/request data. This contract is not yet
+  wired into compensation persistence: the current compensation tables and
+  repository methods remain employment-scoped rather than tenant-scoped, and the
+  outbox insert still writes a null tenant ID. Do not enable compensation outbox
+  publication in a multi-tenant deployment until a separately reviewed migration
+  backfills/proves employment-to-tenant ownership, tenant-scopes every read/write
+  and correction lock, and writes the verified tenant ID into the outbox in the
+  same transaction.
 
 Workforce owns compensation inputs and effective-dated terms. Finance owns
 payroll settlement, payment instructions and ledger posting. Historical
