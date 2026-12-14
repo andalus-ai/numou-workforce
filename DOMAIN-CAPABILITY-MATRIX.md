@@ -129,3 +129,18 @@ modules are independently buildable.
 - [ ] Consumer contract tests cover Finance payroll settlement and Identity/
       Party references.
 - [ ] Release workflow publishes immutable versioned artifacts and provenance.
+
+
+## M2 tenant ownership — implementation status
+
+The JDBC Worker adapter now preserves tenant ownership on updates: its update predicate includes the worker's tenant and it no longer writes `tenant_id` from the aggregate snapshot. This prevents a stale or incorrectly hydrated Worker object from moving a row between tenants.
+
+This is a narrow persistence hardening step, not complete tenant isolation. The current repository still exposes legacy unscoped Worker methods, application handlers have not all been migrated to the verified context provider, and there is no durable JDBC Employment aggregate/ownership mapping in the current persistence module. Compensation tables are still keyed by employment without a tenant ownership relation; compensation queries/locks are not tenant-scoped and compensation outbox rows still carry null tenant metadata. These paths must remain disabled for multi-tenant production use until the follow-up gates are met.
+
+Required next sequence:
+1. Persist Employment with a tenant-bound Worker reference, enforcing a composite foreign key to `workforce_workers(tenant_id, id)`.
+2. Introduce tenant-scoped Employment and Compensation repository contracts and migrate every application handler to `WorkforceTenantContextProvider`.
+3. Backfill existing employment ownership from verified worker records; abort migration on unresolved or conflicting mappings.
+4. Add tenant_id to compensation terms, components and corrections; enforce tenant-aware composite keys/foreign keys and interval exclusion constraints.
+5. Add tenant-scoped predicates to all queries, updates, deletes, history reads and `FOR UPDATE` locks; write the trusted tenant ID into the shared outbox in the same transaction.
+6. Prove cross-tenant denial and transactional outbox metadata with PostgreSQL integration tests before enabling the feature.
