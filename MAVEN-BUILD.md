@@ -37,3 +37,26 @@ The root reactor includes the Workforce, HRIS, Attendee, Leave, Talent and BOM a
 The reactor consumes shared artifacts such as `numou-foundation`, `numou-foundation-application` and `numou-ecosystem-domain` at the aligned platform version. These are not copied into Workforce and remain owned by Core/Ecosystem.
 
 A successful XML/topology check does not prove Maven dependency resolution. The Maven Verify workflow is the authoritative build signal. If the shared parent or required packages have not yet been published to GitHub Packages, the workflow must fail visibly rather than silently falling back to a local monorepo path.
+
+
+## Quarkus platform alignment
+
+Workforce deliberately inherits the Quarkus platform BOM from the shared
+`tech.kayys.numou:numou-parent`; it must not define a competing
+`quarkus.platform.version` or import a second Quarkus BOM in this repository.
+The shared parent keeps the optional Quarkus runtime stack managed-only, so
+framework-neutral Workforce domain, SPI and application modules do not acquire
+Quarkus runtime dependencies transitively.
+
+- Java baseline: 21 (Quarkus 4 minimum).
+- Current shared-parent source baseline: Quarkus 4.0.1.
+- Target patch update: Quarkus 4.0.2, tracked centrally in
+  [Core PR #2181](https://github.com/andalus-ai/numu/pull/2181).
+- Workforce will consume 4.0.2 only after the Core change is merged and the
+  updated shared parent is published to the configured GitHub Packages
+  repository. Do not publish that package from a downstream capability repo.
+
+The Workforce repository currently has no Quarkus runtime adapter. If a
+Quarkus host integration is needed, add it as an optional adapter/runtime
+module with explicit dependencies; do not introduce Quarkus APIs into domain,
+SPI or application modules.
