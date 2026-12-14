@@ -74,3 +74,15 @@
 - Tenant-facing employment lookups, existence checks and deletes must use the `TenantId` overloads. The inherited/unscoped repository methods are legacy migration surfaces and must not be called from tenant-facing use cases.
 - Position assignment history is part of the Employment aggregate and must be persisted in the same transaction as its root row.
 - Never migrate or infer tenant ownership for existing employment records without a verified worker mapping and an auditable, fail-closed backfill.
+
+
+## Quarkus platform ownership
+- The Quarkus BOM version is centrally managed by the published Core
+  `numou-parent`. Do not add a competing Quarkus BOM import or local
+  `quarkus.platform.version` override in Workforce.
+- Keep Java 21 as the minimum baseline for Quarkus 4.
+- Quarkus runtime integrations are optional adapters. Never add Quarkus
+  dependencies to Workforce domain, SPI or application modules.
+- A downstream Workforce build consumes a Quarkus parent update only after
+  the corresponding Core parent change is merged and published. Do not
+  manually publish shared packages from this repository.
