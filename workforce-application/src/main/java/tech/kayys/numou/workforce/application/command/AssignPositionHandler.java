@@ -5,6 +5,7 @@ import tech.kayys.numou.foundation.application.command.CommandHandler;
 import tech.kayys.numou.foundation.application.event.EventPublisher;
 import tech.kayys.numou.foundation.application.result.ApplicationError;
 import tech.kayys.numou.foundation.application.result.Result;
+import tech.kayys.numou.workforce.application.port.WorkforceTenantContextProvider;
 import tech.kayys.numou.workforce.domain.position.PositionAssignment;
 import tech.kayys.numou.workforce.domain.position.PositionAssignmentId;
 import tech.kayys.numou.workforce.domain.position.policy.PositionAssignmentPolicy;
@@ -23,6 +24,7 @@ public final class AssignPositionHandler
     private final EmploymentRepository employmentRepository;
     private final PositionAssignmentRepository assignmentRepository;
     private final EventPublisher eventPublisher;
+    private final WorkforceTenantContextProvider tenantContextProvider;
     private final PositionAssignmentPolicy policy = new PositionAssignmentPolicy();
 
     public AssignPositionHandler(
@@ -30,20 +32,23 @@ public final class AssignPositionHandler
             WorkerRepository workerRepository,
             EmploymentRepository employmentRepository,
             PositionAssignmentRepository assignmentRepository,
-            EventPublisher eventPublisher) {
+            EventPublisher eventPublisher,
+            WorkforceTenantContextProvider tenantContextProvider) {
         this.positionRepository = Objects.requireNonNull(positionRepository);
         this.workerRepository = Objects.requireNonNull(workerRepository);
         this.employmentRepository = Objects.requireNonNull(employmentRepository);
         this.assignmentRepository = Objects.requireNonNull(assignmentRepository);
         this.eventPublisher = Objects.requireNonNull(eventPublisher);
+        this.tenantContextProvider = Objects.requireNonNull(tenantContextProvider);
     }
 
     @Override
     public Uni<Result<PositionAssignmentId>> handle(AssignPositionCommand command) {
+        var tenantContext = tenantContextProvider.current();
         return Uni.combine().all().unis(
                 Uni.createFrom().completionStage(positionRepository.findById(command.positionId())),
-                Uni.createFrom().completionStage(workerRepository.findById(command.workerId())),
-                Uni.createFrom().completionStage(employmentRepository.findById(command.employmentId()))
+                Uni.createFrom().completionStage(workerRepository.findById(tenantContext.tenantId(), command.workerId())),
+                Uni.createFrom().completionStage(employmentRepository.findById(tenantContext.tenantId(), command.employmentId()))
         ).asTuple().onItem().transformToUni(tuple -> {
             var optPos = tuple.getItem1();
             var optWorker = tuple.getItem2();
