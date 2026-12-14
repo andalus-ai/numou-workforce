@@ -104,6 +104,13 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
         if (status == EmploymentStatus.TERMINATED && endDate == null) {
             throw new IllegalArgumentException("Terminated employment requires an end date");
         }
+        if (status == EmploymentStatus.TERMINATED
+                && (terminationReason == null || terminationReason.isBlank())) {
+            throw new IllegalArgumentException("Terminated employment requires a termination reason");
+        }
+        if (status != EmploymentStatus.TERMINATED && terminationReason != null) {
+            throw new IllegalArgumentException("Only terminated employment may have a termination reason");
+        }
         if (status != EmploymentStatus.TERMINATED && endDate != null) {
             throw new IllegalArgumentException("Only terminated employment may have an end date");
         }
@@ -124,6 +131,9 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             employment.positionAssignments.add(assignment);
             previousStart = assignment.effectiveFrom();
             previousEnd = assignment.effectiveTo();
+        }
+        if (employment.positionAssignments.isEmpty() != (position == null)) {
+            throw new IllegalArgumentException("Current position and position assignment history are inconsistent");
         }
         if (!employment.positionAssignments.isEmpty()
                 && !Objects.equals(employment.positionAssignments.get(employment.positionAssignments.size() - 1).position(), position)) {
