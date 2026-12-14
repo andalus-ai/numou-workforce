@@ -9,6 +9,7 @@ import tech.kayys.numou.workforce.domain.employment.Employment;
 import tech.kayys.numou.workforce.domain.employment.EmploymentId;
 import tech.kayys.numou.workforce.domain.employment.OrganizationRef;
 import tech.kayys.numou.workforce.domain.employment.PositionRef;
+import tech.kayys.numou.workforce.application.port.WorkforceTenantContextProvider;
 import tech.kayys.numou.workforce.spi.port.EmploymentRepository;
 import tech.kayys.numou.workforce.spi.port.WorkerRepository;
 
@@ -20,20 +21,24 @@ public final class StartEmploymentHandler
     private final EmploymentRepository employmentRepository;
     private final WorkerRepository workerRepository;
     private final EventPublisher eventPublisher;
+    private final WorkforceTenantContextProvider tenantContextProvider;
 
     public StartEmploymentHandler(
             EmploymentRepository employmentRepository,
             WorkerRepository workerRepository,
-            EventPublisher eventPublisher) {
+            EventPublisher eventPublisher,
+            WorkforceTenantContextProvider tenantContextProvider) {
         this.employmentRepository = Objects.requireNonNull(employmentRepository);
         this.workerRepository = Objects.requireNonNull(workerRepository);
         this.eventPublisher = Objects.requireNonNull(eventPublisher);
+        this.tenantContextProvider = Objects.requireNonNull(tenantContextProvider);
     }
 
     @Override
     public Uni<Result<EmploymentId>> handle(StartEmploymentCommand command) {
+        var tenantContext = tenantContextProvider.current();
         return Uni.createFrom()
-                .completionStage(workerRepository.findById(command.workerId()))
+                .completionStage(workerRepository.findById(tenantContext.tenantId(), command.workerId()))
                 .onItem()
                 .transformToUni(optWorker -> {
                     if (optWorker.isEmpty()) {
@@ -65,6 +70,7 @@ public final class StartEmploymentHandler
 
                     var employment = Employment.start(
                             employmentId,
+                            tenantContext.tenantId(),
                             command.workerId(),
                             orgRef,
                             posRef,
