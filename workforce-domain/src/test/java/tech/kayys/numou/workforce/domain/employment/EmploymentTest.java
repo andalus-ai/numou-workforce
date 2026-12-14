@@ -1,6 +1,7 @@
 package tech.kayys.numou.workforce.domain.employment;
 
 import org.junit.jupiter.api.Test;
+import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentStarted;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentSuspended;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentTerminated;
@@ -23,7 +24,7 @@ class EmploymentTest {
         var posRef = PositionRef.of(UUID.randomUUID());
         var startDate = LocalDate.of(2026, 1, 1);
 
-        var employment = Employment.start(id, workerId, orgRef, posRef, EmploymentType.PERMANENT, startDate);
+        var employment = Employment.start(id, TenantId.generate(), workerId, orgRef, posRef, EmploymentType.PERMANENT, startDate);
 
         assertThat(employment.id()).isEqualTo(id);
         assertThat(employment.workerId()).isEqualTo(workerId);
@@ -90,6 +91,7 @@ class EmploymentTest {
     void shouldRejectTerminationBeforeStartDate() {
         var employment = Employment.start(
                 EmploymentId.generate(),
+                TenantId.generate(),
                 WorkerId.generate(),
                 OrganizationRef.of(UUID.randomUUID()),
                 PositionRef.of(UUID.randomUUID()),
@@ -211,6 +213,7 @@ class EmploymentTest {
     private static Employment newEmployment() {
         return Employment.start(
                 EmploymentId.generate(),
+                TenantId.generate(),
                 WorkerId.generate(),
                 OrganizationRef.of(UUID.randomUUID()),
                 PositionRef.of(UUID.randomUUID()),

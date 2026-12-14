@@ -1,6 +1,7 @@
 package tech.kayys.numou.workforce.domain.employment;
 
 import tech.kayys.numou.foundation.domain.entity.AbstractAggregateRoot;
+import tech.kayys.numou.foundation.domain.tenant.TenantId;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentResumed;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentStarted;
 import tech.kayys.numou.workforce.domain.employment.event.EmploymentSuspended;
@@ -23,6 +24,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
     private static final int MAX_LIFECYCLE_REASON_LENGTH = 500;
 
+    private final TenantId tenantId;
     private final WorkerId workerId;
     private final OrganizationRef organization;
     private PositionRef position;
@@ -36,6 +38,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
     private Employment(
             EmploymentId id,
+            TenantId tenantId,
             WorkerId workerId,
             OrganizationRef organization,
             PositionRef position,
@@ -43,6 +46,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             LocalDate startDate
     ) {
         super(id);
+        this.tenantId = Objects.requireNonNull(tenantId, "TenantId must not be null");
         this.workerId = Objects.requireNonNull(workerId, "WorkerId must not be null");
         this.organization = Objects.requireNonNull(organization, "OrganizationRef must not be null");
         this.position = position;
@@ -56,6 +60,7 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
 
     public static Employment start(
             EmploymentId id,
+            TenantId tenantId,
             WorkerId workerId,
             OrganizationRef organization,
             PositionRef position,
@@ -63,8 +68,86 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             LocalDate startDate
     ) {
         Objects.requireNonNull(id, "EmploymentId must not be null");
-        Employment employment = new Employment(id, workerId, organization, position, type, startDate);
+        Employment employment = new Employment(id, tenantId, workerId, organization, position, type, startDate);
         employment.raise(new EmploymentStarted(id, workerId, organization, position, type, startDate));
+        return employment;
+    }
+
+    /**
+     * Rehydrates persisted employment state without raising domain events.
+     * The persistence adapter must have verified the tenant/worker composite ownership.
+     */
+    public static Employment reconstitute(
+            EmploymentId id,
+            TenantId tenantId,
+            WorkerId workerId,
+            OrganizationRef organization,
+            PositionRef position,
+            EmploymentType type,
+            EmploymentStatus status,
+            LocalDate startDate,
+            LocalDate endDate,
+            String terminationReason,
+            List<PositionAssignment> assignments,
+            Instant createdAt,
+            Instant updatedAt,
+            int version
+    ) {
+        Objects.requireNonNull(status, "Employment status must not be null");
+        Objects.requireNonNull(assignments, "Position assignments must not be null");
+        Objects.requireNonNull(createdAt, "CreatedAt must not be null");
+        Objects.requireNonNull(updatedAt, "UpdatedAt must not be null");
+        if (version < 0) throw new IllegalArgumentException("Aggregate version must not be negative");
+        if (endDate != null && endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("Employment end date cannot precede start date");
+        }
+        if (status == EmploymentStatus.TERMINATED && endDate == null) {
+            throw new IllegalArgumentException("Terminated employment requires an end date");
+        }
+        if (status == EmploymentStatus.TERMINATED
+                && (terminationReason == null || terminationReason.isBlank())) {
+            throw new IllegalArgumentException("Terminated employment requires a termination reason");
+        }
+        if (status != EmploymentStatus.TERMINATED && terminationReason != null) {
+            throw new IllegalArgumentException("Only terminated employment may have a termination reason");
+        }
+        if (status != EmploymentStatus.TERMINATED && endDate != null) {
+            throw new IllegalArgumentException("Only terminated employment may have an end date");
+        }
+        Employment employment = new Employment(id, tenantId, workerId, organization, position, type, startDate);
+        employment.status = status;
+        employment.endDate = endDate;
+        employment.terminationReason = terminationReason;
+        employment.positionAssignments.clear();
+        LocalDate previousEnd = null;
+        LocalDate previousStart = null;
+        for (PositionAssignment assignment : assignments) {
+            if (assignment.effectiveFrom().isBefore(startDate)
+                    || (previousStart != null && !assignment.effectiveFrom().isAfter(previousStart))
+                    || (previousEnd == null && previousStart != null)
+                    || (previousEnd != null && !assignment.effectiveFrom().isAfter(previousEnd))) {
+                throw new IllegalArgumentException("Persisted position assignment history is not ordered and non-overlapping");
+            }
+            employment.positionAssignments.add(assignment);
+            previousStart = assignment.effectiveFrom();
+            previousEnd = assignment.effectiveTo();
+        }
+        if (employment.positionAssignments.isEmpty() != (position == null)) {
+            throw new IllegalArgumentException("Current position and position assignment history are inconsistent");
+        }
+        if (!employment.positionAssignments.isEmpty()
+                && !Objects.equals(employment.positionAssignments.get(employment.positionAssignments.size() - 1).position(), position)) {
+            throw new IllegalArgumentException("Current position does not match latest position assignment");
+        }
+        if (status == EmploymentStatus.TERMINATED && !employment.positionAssignments.isEmpty()) {
+            PositionAssignment last = employment.positionAssignments.get(employment.positionAssignments.size() - 1);
+            if (last.effectiveTo() == null || !last.effectiveTo().equals(endDate)) {
+                throw new IllegalArgumentException("Terminated employment position history must close on end date");
+            }
+        }
+        employment.createdAt = createdAt;
+        employment.updatedAt = updatedAt;
+        employment.version = version;
         return employment;
     }
 
@@ -203,6 +286,14 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
             );
         }
         return normalized;
+    }
+
+    public Instant createdAt() { return createdAt; }
+
+    public Instant updatedAt() { return updatedAt; }
+
+    public TenantId tenantId() {
+        return tenantId;
     }
 
     public WorkerId workerId() {

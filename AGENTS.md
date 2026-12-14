@@ -66,3 +66,11 @@
 - Employment-to-worker ownership must be persisted before compensation can be tenant-scoped. Never infer ownership from a request, a compensation row, or a globally unique employment ID.
 - Compensation reads, writes, corrections, row locks and outbox records remain a multi-tenant rollout blocker until a reviewed migration establishes tenant ownership and all SQL predicates include that tenant.
 - Existing data must be explicitly mapped and audited before any tenant column becomes NOT NULL. A migration must fail closed when an employment cannot be mapped; never assign a default tenant or leave tenant metadata null for newly written events.
+
+
+## Employment tenant ownership rules
+- Every new Employment aggregate must carry the verified `TenantId` resolved by `WorkforceTenantContextProvider`; never accept tenant identity from `StartEmploymentCommand` or request payloads.
+- Employment persistence must store `tenant_id` and `worker_id` together and enforce a composite foreign key to `workforce_workers(tenant_id, id)`. A worker UUID alone is not proof of tenant ownership.
+- Tenant-facing employment lookups, existence checks and deletes must use the `TenantId` overloads. The inherited/unscoped repository methods are legacy migration surfaces and must not be called from tenant-facing use cases.
+- Position assignment history is part of the Employment aggregate and must be persisted in the same transaction as its root row.
+- Never migrate or infer tenant ownership for existing employment records without a verified worker mapping and an auditable, fail-closed backfill.
