@@ -86,3 +86,8 @@
 - Do not add tenant identifiers to command DTOs as a substitute for trusted
   context. Persist and publish only after the tenant-scoped aggregate has been
   loaded and validated.
+
+- Position-assignment use cases must resolve the same verified tenant and
+  tenant-scope both Worker and Employment lookups before policy evaluation.
+  Position master-data tenant ownership is a separate unresolved contract;
+  do not infer it from a globally unique Position ID.
