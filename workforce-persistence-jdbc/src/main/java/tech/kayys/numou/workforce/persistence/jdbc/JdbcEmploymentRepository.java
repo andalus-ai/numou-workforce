@@ -80,7 +80,7 @@ public final class JdbcEmploymentRepository implements EmploymentRepository {
                 }
                 c.commit();
                 return CompletableFuture.completedFuture(employment);
-            } catch (Exception failure) {
+            } catch (SQLException | RuntimeException failure) {
                 c.rollback();
                 throw failure;
             }
@@ -141,6 +141,7 @@ public final class JdbcEmploymentRepository implements EmploymentRepository {
         return exists("SELECT 1 FROM workforce_employments WHERE id=?", p -> p.setObject(1, id.value()));
     }
 
+    @Override
     public CompletionStage<Boolean> existsById(TenantId tenantId, EmploymentId id) {
         Objects.requireNonNull(tenantId, "tenantId");
         return exists("SELECT 1 FROM workforce_employments WHERE tenant_id=? AND id=?",
@@ -160,6 +161,7 @@ public final class JdbcEmploymentRepository implements EmploymentRepository {
         return CompletableFuture.completedFuture(null);
     }
 
+    @Override
     public CompletionStage<Void> deleteById(TenantId tenantId, EmploymentId id) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(id, "id");
