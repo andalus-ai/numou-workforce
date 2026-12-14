@@ -278,6 +278,10 @@ public final class Employment extends AbstractAggregateRoot<EmploymentId> {
         return normalized;
     }
 
+    public Instant createdAt() { return createdAt; }
+
+    public Instant updatedAt() { return updatedAt; }
+
     public TenantId tenantId() {
         return tenantId;
     }
