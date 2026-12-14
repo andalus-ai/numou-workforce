@@ -169,3 +169,10 @@ Remaining security work: legacy unscoped repository methods still exist for migr
   cannot mutate the aggregate or publish its termination event.
 - The remaining legacy unscoped repository methods are migration-only. Any
   additional Employment use case must be migrated before multi-tenant rollout.
+
+- `AssignPositionHandler` now resolves the verified tenant and tenant-scopes
+  both Worker and Employment reads before applying assignment policy.
+- Position master-data lookup remains unscoped because the current Position
+  model/repository has no tenant ownership contract. Treat this as an explicit
+  follow-up gate; matching organization references are not proof of tenant
+  authorization.
