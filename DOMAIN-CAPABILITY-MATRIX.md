@@ -157,3 +157,22 @@ Implemented on the tenant-bound Employment milestone branch:
 - PostgreSQL integration tests cover tenant-filtered reads, composite-FK rejection, position history reconstitution and tenant-scoped deletion.
 
 Remaining security work: legacy unscoped repository methods still exist for migration compatibility and must be removed or isolated after all consumers migrate. Employment lifecycle handlers other than start are not yet uniformly context-wired. Compensation persistence, row locks, correction retrieval and transactional outbox tenant metadata remain unscoped; compensation must not be enabled for multi-tenant production use until those paths are tenant-scoped and covered by cross-tenant transaction tests. Existing production data backfill must be audited before applying this schema to a populated deployment.
+
+
+## M2 tenant-scoped Employment lifecycle
+
+- `StartEmploymentHandler` and `TerminateEmploymentHandler` resolve tenant
+  ownership from `WorkforceTenantContextProvider`; command DTOs do not carry
+  tenant identifiers.
+- Termination uses only the tenant-scoped Employment lookup. A foreign-tenant
+  identifier produces the same not-found result as an unknown identifier and
+  cannot mutate the aggregate or publish its termination event.
+- The remaining legacy unscoped repository methods are migration-only. Any
+  additional Employment use case must be migrated before multi-tenant rollout.
+
+- `AssignPositionHandler` now resolves the verified tenant and tenant-scopes
+  both Worker and Employment reads before applying assignment policy.
+- Position master-data lookup remains unscoped because the current Position
+  model/repository has no tenant ownership contract. Treat this as an explicit
+  follow-up gate; matching organization references are not proof of tenant
+  authorization.

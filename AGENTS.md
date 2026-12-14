@@ -74,3 +74,20 @@
 - Tenant-facing employment lookups, existence checks and deletes must use the `TenantId` overloads. The inherited/unscoped repository methods are legacy migration surfaces and must not be called from tenant-facing use cases.
 - Position assignment history is part of the Employment aggregate and must be persisted in the same transaction as its root row.
 - Never migrate or infer tenant ownership for existing employment records without a verified worker mapping and an auditable, fail-closed backfill.
+
+
+## Tenant-scoped Employment lifecycle
+- Every Employment lifecycle command must resolve the verified tenant through
+  `WorkforceTenantContextProvider` and load the aggregate through the
+  tenant-scoped `EmploymentRepository.findById(TenantId, EmploymentId)`
+  contract before mutation.
+- A missing result under the active tenant is intentionally indistinguishable
+  from an unknown Employment ID; do not fall back to a global lookup.
+- Do not add tenant identifiers to command DTOs as a substitute for trusted
+  context. Persist and publish only after the tenant-scoped aggregate has been
+  loaded and validated.
+
+- Position-assignment use cases must resolve the same verified tenant and
+  tenant-scope both Worker and Employment lookups before policy evaluation.
+  Position master-data tenant ownership is a separate unresolved contract;
+  do not infer it from a globally unique Position ID.

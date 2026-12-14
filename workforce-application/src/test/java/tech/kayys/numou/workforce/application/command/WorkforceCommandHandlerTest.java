@@ -3,6 +3,8 @@ package tech.kayys.numou.workforce.application.command;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tech.kayys.numou.workforce.application.support.RecordingEventPublisher;
+import tech.kayys.numou.workforce.application.port.WorkforceTenantContext;
+import tech.kayys.numou.workforce.application.port.WorkforceTenantContextProvider;
 import tech.kayys.numou.workforce.domain.employment.Employment;
 import tech.kayys.numou.workforce.domain.employment.EmploymentId;
 import tech.kayys.numou.workforce.domain.employment.EmploymentStatus;
@@ -39,6 +41,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class WorkforceCommandHandlerTest {
 
     private RecordingEventPublisher eventPublisher;
+    private TenantId tenantId;
+    private WorkforceTenantContextProvider tenantContextProvider;
 
     // Test fake repositories
     private FakeWorkerRepository workerRepository;
@@ -50,11 +54,14 @@ class WorkforceCommandHandlerTest {
     private RegisterWorkerHandler registerWorkerHandler;
     private SuspendWorkerHandler suspendWorkerHandler;
     private StartEmploymentHandler startEmploymentHandler;
+    private TerminateEmploymentHandler terminateEmploymentHandler;
     private AssignPositionHandler assignPositionHandler;
 
     @BeforeEach
     void setUp() {
         eventPublisher = new RecordingEventPublisher();
+        tenantId = TenantId.generate();
+        tenantContextProvider = () -> new WorkforceTenantContext(tenantId, UUID.randomUUID());
         workerRepository = new FakeWorkerRepository();
         employmentRepository = new FakeEmploymentRepository();
         positionRepository = new FakePositionRepository();
@@ -62,8 +69,9 @@ class WorkforceCommandHandlerTest {
 
         registerWorkerHandler = new RegisterWorkerHandler(workerRepository, eventPublisher);
         suspendWorkerHandler = new SuspendWorkerHandler(workerRepository, eventPublisher);
-        startEmploymentHandler = new StartEmploymentHandler(employmentRepository, workerRepository, eventPublisher);
-        assignPositionHandler = new AssignPositionHandler(positionRepository, workerRepository, employmentRepository, assignmentRepository, eventPublisher);
+        startEmploymentHandler = new StartEmploymentHandler(employmentRepository, workerRepository, eventPublisher, tenantContextProvider);
+        terminateEmploymentHandler = new TerminateEmploymentHandler(employmentRepository, eventPublisher, tenantContextProvider);
+        assignPositionHandler = new AssignPositionHandler(positionRepository, workerRepository, employmentRepository, assignmentRepository, eventPublisher, tenantContextProvider);
     }
 
     @Test
@@ -126,7 +134,7 @@ class WorkforceCommandHandlerTest {
     @Test
     void shouldStartEmploymentForActiveWorker() {
         var personId = UUID.randomUUID();
-        var workerId = registerWorkerHandler.handle(new RegisterWorkerCommand(TenantId.generate(), personId, WorkerType.EMPLOYEE, "admin"))
+        var workerId = registerWorkerHandler.handle(new RegisterWorkerCommand(tenantId, personId, WorkerType.EMPLOYEE, "admin"))
                 .await().indefinitely().orElseThrow();
 
         var orgId = UUID.randomUUID();
@@ -142,9 +150,36 @@ class WorkforceCommandHandlerTest {
     }
 
     @Test
+    void terminationUsesVerifiedTenantAndDoesNotExposeAnotherTenantsEmployment() {
+        var workerId = registerWorkerHandler.handle(new RegisterWorkerCommand(
+                tenantId, UUID.randomUUID(), WorkerType.EMPLOYEE, "admin"
+        )).await().indefinitely().orElseThrow();
+        var employmentId = startEmploymentHandler.handle(new StartEmploymentCommand(
+                workerId, UUID.randomUUID(), null, EmploymentType.PERMANENT, LocalDate.of(2026, 1, 1)
+        )).await().indefinitely().orElseThrow();
+
+        var command = new TerminateEmploymentCommand(
+                employmentId, LocalDate.of(2026, 12, 1), "employment ended"
+        );
+
+        var ownerTenant = tenantId;
+        tenantId = TenantId.generate();
+        var foreignTenantResult = terminateEmploymentHandler.handle(command).await().indefinitely();
+        assertThat(foreignTenantResult.isSuccess()).isFalse();
+        assertThat(employmentRepository.findById(employmentId).toCompletableFuture().join()
+                .orElseThrow().status()).isEqualTo(EmploymentStatus.ACTIVE);
+
+        tenantId = ownerTenant;
+        var ownerResult = terminateEmploymentHandler.handle(command).await().indefinitely();
+        assertThat(ownerResult.isSuccess()).isTrue();
+        assertThat(employmentRepository.findById(employmentId).toCompletableFuture().join()
+                .orElseThrow().status()).isEqualTo(EmploymentStatus.TERMINATED);
+    }
+
+    @Test
     void shouldAssignPositionWithPolicyValidation() {
         var personId = UUID.randomUUID();
-        var workerId = registerWorkerHandler.handle(new RegisterWorkerCommand(TenantId.generate(), personId, WorkerType.EMPLOYEE, "admin"))
+        var workerId = registerWorkerHandler.handle(new RegisterWorkerCommand(tenantId, personId, WorkerType.EMPLOYEE, "admin"))
                 .await().indefinitely().orElseThrow();
 
         var orgId = UUID.randomUUID();
@@ -158,6 +193,12 @@ class WorkforceCommandHandlerTest {
         ).await().indefinitely().orElseThrow();
 
         var assignCommand = new AssignPositionCommand(position.id(), workerId, employmentId, LocalDate.of(2026, 1, 1));
+        var ownerTenant = tenantId;
+        tenantId = TenantId.generate();
+        var foreignTenantResult = assignPositionHandler.handle(assignCommand).await().indefinitely();
+        assertThat(foreignTenantResult.isSuccess()).isFalse();
+
+        tenantId = ownerTenant;
         var result = assignPositionHandler.handle(assignCommand).await().indefinitely();
 
         assertThat(result.isSuccess()).isTrue();
@@ -195,6 +236,26 @@ class WorkforceCommandHandlerTest {
         private final Map<EmploymentId, Employment> map = new ConcurrentHashMap<>();
         @Override public CompletionStage<Employment> save(Employment e) { map.put(e.id(), e); return CompletableFuture.completedFuture(e); }
         @Override public CompletionStage<Optional<Employment>> findById(EmploymentId id) { return CompletableFuture.completedFuture(Optional.ofNullable(map.get(id))); }
+        @Override public CompletionStage<Optional<Employment>> findById(TenantId tenantId, EmploymentId id) {
+            return CompletableFuture.completedFuture(Optional.ofNullable(map.get(id))
+                    .filter(employment -> employment.tenantId().equals(tenantId)));
+        }
+        @Override public CompletionStage<List<Employment>> findByWorkerId(TenantId tenantId, WorkerId workerId) {
+            return CompletableFuture.completedFuture(map.values().stream()
+                    .filter(e -> e.tenantId().equals(tenantId) && e.workerId().equals(workerId)).toList());
+        }
+        @Override public CompletionStage<List<Employment>> findByOrganizationRef(TenantId tenantId, OrganizationRef organization) {
+            return CompletableFuture.completedFuture(map.values().stream()
+                    .filter(e -> e.tenantId().equals(tenantId) && e.organization().equals(organization)).toList());
+        }
+        @Override public CompletionStage<Boolean> existsById(TenantId tenantId, EmploymentId id) {
+            return CompletableFuture.completedFuture(Optional.ofNullable(map.get(id))
+                    .filter(employment -> employment.tenantId().equals(tenantId)).isPresent());
+        }
+        @Override public CompletionStage<Void> deleteById(TenantId tenantId, EmploymentId id) {
+            map.computeIfPresent(id, (key, employment) -> employment.tenantId().equals(tenantId) ? null : employment);
+            return CompletableFuture.completedFuture(null);
+        }
         @Override public CompletionStage<List<Employment>> findByWorkerId(WorkerId w) {
             return CompletableFuture.completedFuture(map.values().stream().filter(e -> e.workerId().equals(w)).toList());
         }

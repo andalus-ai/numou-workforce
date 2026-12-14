@@ -5,6 +5,7 @@ import tech.kayys.numou.foundation.application.command.CommandHandler;
 import tech.kayys.numou.foundation.application.event.EventPublisher;
 import tech.kayys.numou.foundation.application.result.ApplicationError;
 import tech.kayys.numou.foundation.application.result.Result;
+import tech.kayys.numou.workforce.application.port.WorkforceTenantContextProvider;
 import tech.kayys.numou.workforce.domain.employment.EmploymentId;
 import tech.kayys.numou.workforce.spi.port.EmploymentRepository;
 
@@ -15,18 +16,22 @@ public final class TerminateEmploymentHandler
 
     private final EmploymentRepository employmentRepository;
     private final EventPublisher eventPublisher;
+    private final WorkforceTenantContextProvider tenantContextProvider;
 
     public TerminateEmploymentHandler(
             EmploymentRepository employmentRepository,
-            EventPublisher eventPublisher) {
+            EventPublisher eventPublisher,
+            WorkforceTenantContextProvider tenantContextProvider) {
         this.employmentRepository = Objects.requireNonNull(employmentRepository);
         this.eventPublisher = Objects.requireNonNull(eventPublisher);
+        this.tenantContextProvider = Objects.requireNonNull(tenantContextProvider);
     }
 
     @Override
     public Uni<Result<EmploymentId>> handle(TerminateEmploymentCommand command) {
+        var tenantContext = tenantContextProvider.current();
         return Uni.createFrom()
-                .completionStage(employmentRepository.findById(command.employmentId()))
+                .completionStage(employmentRepository.findById(tenantContext.tenantId(), command.employmentId()))
                 .onItem()
                 .transformToUni(opt -> {
                     if (opt.isEmpty()) {
