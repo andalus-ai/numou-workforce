@@ -69,6 +69,11 @@ class JdbcEmploymentRepositoryPostgresTest {
         assertThat(employments.findById(TenantId.generate(), employment.id()).toCompletableFuture().join()).isEmpty();
         assertThat(employments.findByWorkerId(TenantId.generate(), worker.id()).toCompletableFuture().join()).isEmpty();
         assertThat(employments.findByWorkerId(tenant, worker.id()).toCompletableFuture().join()).containsExactly(restored);
+        restored.suspend("policy review");
+        employments.save(restored).toCompletableFuture().join();
+        Employment updated = employments.findById(tenant, employment.id()).toCompletableFuture().join().orElseThrow();
+        assertThat(updated.status()).isEqualTo(EmploymentStatus.SUSPENDED);
+        assertThat(updated.getVersion()).isEqualTo(restored.getVersion());
     }
 
     @Test
