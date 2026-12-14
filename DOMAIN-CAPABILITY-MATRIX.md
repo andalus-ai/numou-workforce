@@ -144,3 +144,16 @@ Required next sequence:
 4. Add tenant_id to compensation terms, components and corrections; enforce tenant-aware composite keys/foreign keys and interval exclusion constraints.
 5. Add tenant-scoped predicates to all queries, updates, deletes, history reads and `FOR UPDATE` locks; write the trusted tenant ID into the shared outbox in the same transaction.
 6. Prove cross-tenant denial and transactional outbox metadata with PostgreSQL integration tests before enabling the feature.
+
+
+## M2 tenant-bound Employment ownership
+
+Implemented on the tenant-bound Employment milestone branch:
+- Employment now carries immutable tenant ownership as part of its aggregate identity and supports event-free reconstitution of persisted lifecycle/position-history state.
+- `StartEmploymentHandler` resolves tenant and actor context through `WorkforceTenantContextProvider`, loads the Worker with the tenant-scoped Worker repository operation, and constructs Employment using that verified tenant.
+- Employment repository SPI and in-memory adapter expose tenant-scoped find, list, exists and delete operations. Tenant ownership cannot be reassigned when an existing Employment ID is saved.
+- PostgreSQL migration `V3__workforce_employment_tenant_ownership.sql` creates Employment and position-history tables. The composite foreign key `(tenant_id, worker_id) -> workforce_workers(tenant_id, id)` prevents cross-tenant Worker references.
+- `JdbcEmploymentRepository` persists the aggregate root and complete position assignment history in one transaction, uses tenant-scoped predicates for scoped operations, and reconstitutes without emitting domain events.
+- PostgreSQL integration tests cover tenant-filtered reads, composite-FK rejection, position history reconstitution and tenant-scoped deletion.
+
+Remaining security work: legacy unscoped repository methods still exist for migration compatibility and must be removed or isolated after all consumers migrate. Employment lifecycle handlers other than start are not yet uniformly context-wired. Compensation persistence, row locks, correction retrieval and transactional outbox tenant metadata remain unscoped; compensation must not be enabled for multi-tenant production use until those paths are tenant-scoped and covered by cross-tenant transaction tests. Existing production data backfill must be audited before applying this schema to a populated deployment.
