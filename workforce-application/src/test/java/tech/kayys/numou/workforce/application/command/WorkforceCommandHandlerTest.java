@@ -71,7 +71,7 @@ class WorkforceCommandHandlerTest {
         suspendWorkerHandler = new SuspendWorkerHandler(workerRepository, eventPublisher);
         startEmploymentHandler = new StartEmploymentHandler(employmentRepository, workerRepository, eventPublisher, tenantContextProvider);
         terminateEmploymentHandler = new TerminateEmploymentHandler(employmentRepository, eventPublisher, tenantContextProvider);
-        assignPositionHandler = new AssignPositionHandler(positionRepository, workerRepository, employmentRepository, assignmentRepository, eventPublisher);
+        assignPositionHandler = new AssignPositionHandler(positionRepository, workerRepository, employmentRepository, assignmentRepository, eventPublisher, tenantContextProvider);
     }
 
     @Test
@@ -193,6 +193,12 @@ class WorkforceCommandHandlerTest {
         ).await().indefinitely().orElseThrow();
 
         var assignCommand = new AssignPositionCommand(position.id(), workerId, employmentId, LocalDate.of(2026, 1, 1));
+        var ownerTenant = tenantId;
+        tenantId = TenantId.generate();
+        var foreignTenantResult = assignPositionHandler.handle(assignCommand).await().indefinitely();
+        assertThat(foreignTenantResult.isSuccess()).isFalse();
+
+        tenantId = ownerTenant;
         var result = assignPositionHandler.handle(assignCommand).await().indefinitely();
 
         assertThat(result.isSuccess()).isTrue();
