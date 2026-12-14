@@ -88,6 +88,23 @@ public final class InMemoryEmploymentRepository implements EmploymentRepository 
     }
 
     @Override
+    public CompletionStage<Boolean> existsById(TenantId tenantId, EmploymentId employmentId) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(employmentId, "employmentId");
+        Employment employment = employmentsById.get(employmentId);
+        return CompletableFuture.completedFuture(employment != null && employment.tenantId().equals(tenantId));
+    }
+
+    @Override
+    public CompletionStage<Void> deleteById(TenantId tenantId, EmploymentId employmentId) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(employmentId, "employmentId");
+        employmentsById.computeIfPresent(employmentId, (id, existing) ->
+                existing.tenantId().equals(tenantId) ? null : existing);
+        return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
     public CompletionStage<Void> delete(Employment aggregate) {
         Objects.requireNonNull(aggregate, "employment cannot be null");
         employmentsById.computeIfPresent(aggregate.id(), (id, existing) ->
