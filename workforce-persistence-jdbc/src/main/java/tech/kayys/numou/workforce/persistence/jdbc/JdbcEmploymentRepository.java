@@ -33,7 +33,16 @@ public final class JdbcEmploymentRepository implements EmploymentRepository {
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(false);
             try {
-                if (employment.getVersion() == 0) {
+                boolean alreadyPersisted;
+                try (PreparedStatement lookup = c.prepareStatement(
+                        "SELECT version FROM workforce_employments WHERE tenant_id=? AND id=? FOR UPDATE")) {
+                    lookup.setObject(1, employment.tenantId().value());
+                    lookup.setObject(2, employment.id().value());
+                    try (ResultSet row = lookup.executeQuery()) {
+                        alreadyPersisted = row.next();
+                    }
+                }
+                if (!alreadyPersisted) {
                     try (PreparedStatement p = c.prepareStatement(insert)) {
                         bindInsert(p, employment);
                         p.executeUpdate();
