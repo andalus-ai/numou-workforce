@@ -31,7 +31,7 @@ public final class JdbcWorkerRepository implements WorkerRepository {
     public CompletionStage<Worker> save(Worker worker) {
         Objects.requireNonNull(worker, "worker");
         String insert = "INSERT INTO workforce_workers (" + COLUMNS + ") VALUES (?,?,?,?,?,?,?,?,?,?)";
-        String update = "UPDATE workforce_workers SET tenant_id=?, person_id=?, worker_type=?, status=?, updated_by=?, updated_at=?, version=? WHERE tenant_id=? AND id=? AND version=?";
+        String update = "UPDATE workforce_workers SET person_id=?, worker_type=?, status=?, updated_by=?, updated_at=?, version=? WHERE tenant_id=? AND id=? AND version=?";
         try (Connection c = dataSource.getConnection()) {
             if (worker.getVersion() == 0) {
                 try (PreparedStatement p = c.prepareStatement(insert)) {
@@ -40,16 +40,15 @@ public final class JdbcWorkerRepository implements WorkerRepository {
                 }
             } else {
                 try (PreparedStatement p = c.prepareStatement(update)) {
-                    p.setObject(1, worker.tenantId().value());
-                    p.setObject(2, worker.person().value());
-                    p.setString(3, worker.type().name());
-                    p.setString(4, worker.status().name());
-                    p.setString(5, worker.audit().updatedBy());
-                    p.setTimestamp(6, Timestamp.from(worker.audit().updatedAt()));
-                    p.setInt(7, worker.getVersion());
-                    p.setObject(8, worker.tenantId().value());
-                    p.setObject(9, worker.id().value());
-                    p.setInt(10, worker.getVersion() - 1);
+                    p.setObject(1, worker.person().value());
+                    p.setString(2, worker.type().name());
+                    p.setString(3, worker.status().name());
+                    p.setString(4, worker.audit().updatedBy());
+                    p.setTimestamp(5, Timestamp.from(worker.audit().updatedAt()));
+                    p.setInt(6, worker.getVersion());
+                    p.setObject(7, worker.tenantId().value());
+                    p.setObject(8, worker.id().value());
+                    p.setInt(9, worker.getVersion() - 1);
                     if (p.executeUpdate() != 1) {
                         throw new IllegalStateException("Worker was concurrently modified or does not exist");
                     }

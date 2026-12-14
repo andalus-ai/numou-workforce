@@ -97,6 +97,20 @@ class JdbcWorkerRepositoryPostgresTest {
 
 
     @Test
+    void updatePreservesTheOriginalTenantOwnership() {
+        TenantId tenant = TenantId.generate();
+        Worker worker = worker(tenant, UUID.randomUUID());
+        repository.save(worker).toCompletableFuture().join();
+
+        worker.suspend("operator", Instant.parse("2026-10-30T10:00:00Z"), "policy");
+        repository.save(worker).toCompletableFuture().join();
+
+        Worker restored = repository.findById(tenant, worker.id()).toCompletableFuture().join().orElseThrow();
+        assertThat(restored.tenantId()).isEqualTo(tenant);
+        assertThat(restored.status()).isEqualTo(WorkerStatus.SUSPENDED);
+    }
+
+    @Test
     void tenantScopedDeleteCannotDeleteAnotherTenantsWorker() {
         TenantId owner = TenantId.generate();
         TenantId other = TenantId.generate();

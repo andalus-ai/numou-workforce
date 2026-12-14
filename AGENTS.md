@@ -58,3 +58,11 @@
 - Prefer one coherent PR per milestone rather than many tiny PRs.
 - Update `DOMAIN-CAPABILITY-MATRIX.md` when ownership or public dependencies
   change.
+
+
+## Tenant ownership implementation gates
+- A Worker's tenant is immutable after creation. JDBC updates must constrain by the persisted tenant and must never rewrite `tenant_id` from an aggregate snapshot.
+- Do not treat globally unique UUIDs as authorization. Application lookups must use the verified `WorkforceTenantContext` and tenant-scoped repository methods; legacy unscoped repository methods are not approved for new use cases.
+- Employment-to-worker ownership must be persisted before compensation can be tenant-scoped. Never infer ownership from a request, a compensation row, or a globally unique employment ID.
+- Compensation reads, writes, corrections, row locks and outbox records remain a multi-tenant rollout blocker until a reviewed migration establishes tenant ownership and all SQL predicates include that tenant.
+- Existing data must be explicitly mapped and audited before any tenant column becomes NOT NULL. A migration must fail closed when an employment cannot be mapped; never assign a default tenant or leave tenant metadata null for newly written events.
